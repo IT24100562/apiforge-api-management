@@ -1,0 +1,118 @@
+package com.apiforge.controller;
+
+import com.apiforge.dto.ApiCreateRequest;
+import com.apiforge.dto.ApiPageResponse;
+import com.apiforge.dto.ApiResponse;
+import com.apiforge.dto.ApiUpdateRequest;
+import com.apiforge.exception.InvalidRequestException;
+import com.apiforge.service.ApiService;
+import jakarta.validation.Valid;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+
+import java.net.URI;
+import java.util.Set;
+
+@RestController
+@RequestMapping("/api/apis")
+public class ApiController {
+
+    private static final Set<String> SORTABLE_FIELDS = Set.of(
+            "id", "apiId", "name", "description", "baseUrl", "endpoint",
+            "httpMethod", "status", "createdAt", "updatedAt");
+    private static final String ID_FIELD = "apiId";
+
+    private final ApiService apiService;
+
+    public ApiController(ApiService apiService) {
+        this.apiService = apiService;
+    }
+
+    @GetMapping
+    public ApiPageResponse findAll(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(defaultValue = "createdAt,desc") String sort) {
+        if (page < 0) {
+            throw new InvalidRequestException("page must be non-negative");
+        }
+        if (size < 1 || size > 100) {
+            throw new InvalidRequestException("size must be between 1 and 100");
+        }
+
+        Page<ApiResponse> result = apiService.findAll(
+                PageRequest.of(page, size, parseSort(sort)));
+        return new ApiPageResponse(
+                result.getContent(),
+                result.getTotalElements(),
+                result.getTotalPages(),
+                result.getSize(),
+                result.getNumber(),
+                result.isFirst(),
+                result.isLast(),
+                result.isEmpty());
+    }
+
+    @GetMapping("/{apiId}")
+    public ApiResponse findById(@PathVariable Long apiId) {
+        return apiService.findById(apiId);
+    }
+
+    @PostMapping
+    public ResponseEntity<ApiResponse> create(@Valid @RequestBody ApiCreateRequest request) {
+        ApiResponse created = apiService.create(request);
+        URI location = ServletUriComponentsBuilder.fromCurrentRequest()
+                .path("/{apiId}")
+                .buildAndExpand(created.apiId())
+                .toUri();
+        return ResponseEntity.created(location).body(created);
+    }
+
+    @PutMapping("/{apiId}")
+    public ApiResponse update(@PathVariable Long apiId,
+                              @Valid @RequestBody ApiUpdateRequest request) {
+        return apiService.update(apiId, request);
+    }
+
+    @DeleteMapping("/{apiId}")
+    public ResponseEntity<Void> delete(@PathVariable Long apiId) {
+        apiService.delete(apiId);
+        return ResponseEntity.noContent().build();
+    }
+
+    private Sort parseSort(String sort) {
+        String[] parts = sort.split(",", -1);
+        if (parts.length != 2) {
+            throw new InvalidRequestException("sort must use the format field,direction");
+        }
+
+        String requestedField = parts[0].trim();
+        String direction = parts[1].trim();
+        if (!SORTABLE_FIELDS.contains(requestedField)) {
+            throw new InvalidRequestException("sort field is not supported");
+        }
+        if (!direction.equalsIgnoreCase("asc") && !direction.equalsIgnoreCase("desc")) {
+            throw new InvalidRequestException("sort direction must be asc or desc");
+        }
+
+        Sort requestedSort = Sort.by(
+                Sort.Direction.fromString(direction),
+                requestedField.equals("id") ? ID_FIELD : requestedField);
+        if (!requestedField.equals("id") && !requestedField.equals(ID_FIELD)) {
+            requestedSort = requestedSort.and(Sort.by(Sort.Direction.ASC, ID_FIELD));
+        }
+        return requestedSort;
+    }
+}

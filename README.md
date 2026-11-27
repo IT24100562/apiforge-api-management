@@ -1,0 +1,219 @@
+# APIForge Backend
+
+APIForge is a Java 21 / Spring Boot 4.2.0 REST backend. It uses a layered
+controller → service → repository → MySQL architecture, request DTO validation,
+and centralized API error responses.
+
+## Start locally
+
+Requirements: Java 21, Maven Wrapper, and a reachable MySQL instance with the
+database configured by the existing `spring.datasource.*` properties in
+`src/main/resources/application.properties`.
+
+Set the database username and password in the current PowerShell session before
+starting the application. Replace the placeholders locally; do not commit real
+credentials:
+
+```powershell
+$env:DB_USERNAME = "<your-MySQL-username>"
+$env:DB_PASSWORD = "<your-MySQL-password>"
+```
+
+Both variables are required. The application will fail during startup if either
+is missing; there are no default database credentials.
+
+Set a private JWT signing key (at least 32 UTF-8 bytes). A random value can be
+generated locally with `openssl rand -base64 32`; do not commit it:
+
+```powershell
+$env:APIFORGE_JWT_SECRET = "<locally-generated-secret>"
+$env:APIFORGE_JWT_EXPIRATION_MINUTES = "60"
+```
+
+If the database does not already contain an enabled `ADMIN`, provide the
+bootstrap administrator credentials before startup. The password must be at
+least 12 characters and no more than 72 UTF-8 bytes.
+
+```powershell
+$env:APIFORGE_BOOTSTRAP_ADMIN_NAME = "<administrator-name>"
+$env:APIFORGE_BOOTSTRAP_ADMIN_EMAIL = "<administrator-email>"
+$env:APIFORGE_BOOTSTRAP_ADMIN_PASSWORD = "<private-password>"
+```
+
+Start the application from the project directory:
+
+```powershell
+.\mvnw.cmd spring-boot:run
+```
+
+The existing MySQL connection settings, port `8080`, and Hibernate
+`ddl-auto=update` setting are retained. Hibernate creates or updates the
+application tables at startup; review this behavior and use managed migrations
+before production deployment.
+
+## Authentication and authorization
+
+`POST /api/auth/login` authenticates an account and returns a signed JWT. Send
+it on protected requests as `Authorization: Bearer <accessToken>`. Access is
+stateless; the account and its current roles are loaded for each authenticated
+request, so disabled accounts and changed roles take effect immediately.
+
+- `ADMIN`: user and role management, logs, dashboard, and API registry.
+- `DEVELOPER`: read-only API catalog access.
+- Accounts are provisioned by an administrator; public registration is not
+  enabled.
+- The initial `ADMIN` and `DEVELOPER` roles are created at startup.
+- Built-in roles cannot be deleted. Roles assigned to users cannot be renamed
+  or deleted.
+- User deletion deactivates the account rather than physically removing it.
+
+## REST endpoints
+
+All endpoints are under `/api`. Except for health and login, endpoints require
+a bearer token. Role requirements are listed below.
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| GET | `/api/health` | Public | Health response |
+| POST | `/api/auth/login` | Public | Issue a JWT |
+| GET | `/api/apis?page=0&size=10&sort=createdAt,desc` | ADMIN, DEVELOPER | Page and sort the API catalog |
+| GET | `/api/apis/{apiId}` | ADMIN, DEVELOPER | Read one API |
+| POST | `/api/apis` | ADMIN | Create an API; returns `201` and `Location` |
+| PUT | `/api/apis/{apiId}` | ADMIN | Replace API fields |
+| DELETE | `/api/apis/{apiId}` | ADMIN | Delete an API; returns `204` |
+| GET | `/api/users?page=0&size=10&sort=createdAt,desc` | ADMIN | Page and sort users |
+| GET | `/api/users/{userId}` | ADMIN | Read one user |
+| POST | `/api/users` | ADMIN | Provision a user; omitted role list defaults to DEVELOPER |
+| PUT | `/api/users/{userId}` | ADMIN | Update user details, roles, enabled state, or password |
+| DELETE | `/api/users/{userId}` | ADMIN | Deactivate a user; returns `204` |
+| GET | `/api/roles` | ADMIN | List roles |
+| POST | `/api/roles` | ADMIN | Create a role |
+| PUT | `/api/roles/{roleId}` | ADMIN | Rename an unassigned, non-built-in role |
+| DELETE | `/api/roles/{roleId}` | ADMIN | Delete an unassigned, non-built-in role |
+| GET | `/api/logs/requests?page=0&size=20` | ADMIN | Page through request metadata |
+| GET | `/api/logs/audit?page=0&size=20` | ADMIN | Page through management audit events |
+| GET | `/api/dashboard` | ADMIN | Read API, user, and last-24-hour request totals |
+
+Page sizes are limited to 1–100. Request logs contain method, URI path, status,
+duration, client IP, and authenticated username; request bodies and query
+strings are not recorded. Audit events record the actor, action, entity type,
+and entity ID.
+
+The API catalog accepts `page` (default `0`), `size` (default `10`), and
+`sort` (default `createdAt,desc`). Sort values use `field,asc` or `field,desc`;
+sortable fields are `id` (alias for `apiId`), `apiId`, `name`, `description`,
+`baseUrl`, `endpoint`, `httpMethod`, `status`, `createdAt`, and `updatedAt`.
+When sorting by another field, `apiId` ascending is added as a stable
+tie-breaker. The response contains
+`content` with the existing API response objects, plus `totalElements`,
+`totalPages`, `size`, `number`, `first`, `last`, and `empty`.
+
+The user list accepts `page` (default `0`), `size` (default `10`), and `sort`
+(default `createdAt,desc`). Sort values use `field,asc` or `field,desc`;
+sortable fields are `id` (alias for `userId`), `userId`, `fullName`, `email`,
+`enabled`, `createdAt`, and `updatedAt`. When sorting by another field,
+`userId` ascending is added as a stable tie-breaker. The paginated response
+uses the existing user response fields and does not include credentials.
+
+### Example payloads
+
+Login:
+
+```json
+{
+  "email": "admin@example.com",
+  "password": "<private-password>"
+}
+```
+
+Create an API:
+
+```json
+{
+  "name": "Example API",
+  "description": "Internal service",
+  "baseUrl": "https://api.example.com",
+  "endpoint": "/v1/items",
+  "httpMethod": "GET",
+  "status": "ACTIVE"
+}
+```
+
+Create a user (omit `roleNames` to assign `DEVELOPER`):
+
+```json
+{
+  "fullName": "Developer",
+  "email": "developer@example.com",
+  "password": "<private-password>",
+  "roleNames": ["DEVELOPER"]
+}
+```
+
+Validation errors return HTTP `400` with a timestamp, status, message, and
+field-specific errors. Missing records return `404`; duplicate or conflicting
+operations return `409`; invalid login returns `401`.
+API base URLs must not contain embedded user credentials.
+
+Protected endpoints return `401` when authentication is missing or invalid,
+and `403` when an authenticated account lacks the required role. Swagger UI
+requires you to authorize with the access token returned by the login call.
+
+## OpenAPI
+
+- Swagger UI: `http://localhost:8080/swagger-ui.html`
+- OpenAPI JSON: `http://localhost:8080/v3/api-docs`
+
+The documentation describes bearer authentication. Health and login do not
+require a token.
+
+## Database tables
+
+The existing `apis` table is retained. Hibernate schema updates add:
+
+- `app_users`: account name, unique email, BCrypt password hash, enabled state,
+  and timestamps.
+- `roles`: unique role names.
+- `app_user_roles`: many-to-many user/role assignments.
+- `api_request_logs`: request metadata and query-supporting indexes.
+- `audit_logs`: management actions and timestamps.
+
+There are no migration scripts in this starter. Back up the database and review
+the generated schema changes before using existing or production data.
+
+## Manual verification checklist
+
+No test classes or automated test/build commands were run for this implementation.
+Manually verify with your mentor:
+
+1. Startup with MySQL available, a strong JWT secret, and bootstrap admin values;
+   then restart with an existing enabled admin and without bootstrap values.
+2. Login success/failure, token expiration, malformed/tampered tokens, and
+   requests with no token.
+3. Authorization boundaries for ADMIN versus DEVELOPER across APIs, users,
+   roles, logs, dashboard, health, and Swagger.
+4. API create/read/list/update/delete, validation limits, invalid identifiers,
+   and HTTP status/`Location` headers.
+5. User create/update/deactivate, BCrypt-only password persistence, duplicate
+   email handling, role assignment, and protection against removing the final
+   enabled ADMIN.
+6. Role create/update/delete, including assigned-role and built-in-role
+   restrictions.
+7. Request and audit log fields, pagination bounds, and that request bodies and
+   query strings are absent from stored logs.
+8. Dashboard counts against known API, user, and request-log rows.
+9. Hibernate schema updates on a disposable database before using an existing
+   database.
+
+## Known limitations
+
+- JWT refresh/revocation endpoints, login rate limiting, and password reset
+  flows are not implemented.
+- Custom roles can be created and assigned, but only ADMIN and DEVELOPER have
+  explicit application permissions.
+- API registry records describe endpoints; this backend does not proxy or
+  execute calls to the registered remote APIs.
+- Request and audit logs have no retention or export policy yet.
+- Existing `ddl-auto=update` is convenient for development but is not a
+  production migration strategy.
+- No automated tests or runtime verification have been performed.
