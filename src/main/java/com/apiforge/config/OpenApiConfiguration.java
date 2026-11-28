@@ -14,6 +14,7 @@ public class OpenApiConfiguration {
     @Bean
     public OpenAPI apiForgeOpenApi() {
         String bearerScheme = "bearerAuth";
+        String apiKeyScheme = "apiKeyAuth";
         return new OpenAPI()
                 .info(new Info()
                         .title("APIForge Backend API")
@@ -23,7 +24,11 @@ public class OpenApiConfiguration {
                         .addSecuritySchemes(bearerScheme, new SecurityScheme()
                                 .type(SecurityScheme.Type.HTTP)
                                 .scheme("bearer")
-                                .bearerFormat("JWT")))
+                                .bearerFormat("JWT"))
+                        .addSecuritySchemes(apiKeyScheme, new SecurityScheme()
+                                .type(SecurityScheme.Type.APIKEY)
+                                .in(SecurityScheme.In.HEADER)
+                                .name("X-API-Key")))
                 .addSecurityItem(new SecurityRequirement().addList(bearerScheme));
     }
 }

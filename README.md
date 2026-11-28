@@ -57,6 +57,8 @@ before production deployment.
 it on protected requests as `Authorization: Bearer <accessToken>`. Access is
 stateless; the account and its current roles are loaded for each authenticated
 request, so disabled accounts and changed roles take effect immediately.
+Developers may also use an API key in the `X-API-Key` header for read-only
+`GET /api/apis` and `GET /api/apis/{apiId}` requests.
 
 - `ADMIN`: user and role management, logs, dashboard, and API registry.
 - `DEVELOPER`: read-only API catalog access.
@@ -79,17 +81,23 @@ restart and are not shared between backend instances.
 ## REST endpoints
 
 All endpoints are under `/api`. Except for health and login, endpoints require
-a bearer token. Role requirements are listed below.
+authentication. API keys are accepted only for the two read-only API catalog
+GET endpoints described below.
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | GET | `/api/health` | Public | Health response |
 | POST | `/api/auth/login` | Public | Issue a JWT |
-| GET | `/api/apis?page=0&size=10&sort=createdAt,desc` | ADMIN, DEVELOPER | Page and sort the API catalog |
-| GET | `/api/apis/{apiId}` | ADMIN, DEVELOPER | Read one API |
+| GET | `/api/apis?page=0&size=10&sort=createdAt,desc` | ADMIN, DEVELOPER, API key | Page and sort the API catalog |
+| GET | `/api/apis/{apiId}` | ADMIN, DEVELOPER, API key | Read one API |
 | POST | `/api/apis` | ADMIN | Create an API; returns `201` and `Location` |
 | PUT | `/api/apis/{apiId}` | ADMIN | Replace API fields |
 | DELETE | `/api/apis/{apiId}` | ADMIN | Delete an API; returns `204` |
+| POST | `/api/api-keys` | DEVELOPER (JWT) | Create a key for the authenticated developer; raw key shown once |
+| GET | `/api/api-keys` | ADMIN, DEVELOPER (JWT) | List the authenticated user's key metadata |
+| DELETE | `/api/api-keys/{apiKeyId}` | ADMIN, DEVELOPER (JWT) | Revoke the authenticated user's key |
+| GET | `/api/users/{userId}/api-keys` | ADMIN (JWT) | List a user's key metadata |
+| DELETE | `/api/users/{userId}/api-keys/{apiKeyId}` | ADMIN (JWT) | Revoke a user's key |
 | GET | `/api/users?page=0&size=10&sort=createdAt,desc` | ADMIN | Page and sort users |
 | GET | `/api/users/{userId}` | ADMIN | Read one user |
 | POST | `/api/users` | ADMIN | Provision a user; omitted role list defaults to DEVELOPER |
@@ -138,6 +146,49 @@ sortable fields are `id` (alias for `userId`), `userId`, `fullName`, `email`,
 `enabled`, `createdAt`, and `updatedAt`. When sorting by another field,
 `userId` ascending is added as a stable tie-breaker. The paginated response
 uses the existing user response fields and does not include credentials.
+
+### API keys
+
+Create a key as a Developer using a JWT. The `name` field is required and
+must be no more than 100 characters. The requested expiration is required and
+must be in the future, no more than 90 days away:
+
+```http
+POST /api/api-keys
+Authorization: Bearer <accessToken>
+Content-Type: application/json
+
+{
+  "name": "CI integration",
+  "expiresAt": "2027-01-15T12:00:00Z"
+}
+```
+
+The `201` response contains the complete key once, in its `apiKey` field.
+Copy it securely at creation time; subsequent list responses contain only
+metadata (`apiKeyId`, `keyId`, name, creation/expiry and revocation times).
+The database stores only the SHA-256 digest of the random secret, not the
+complete key. Expired and revoked keys cannot authenticate. Developers can
+list or revoke only their own keys; ADMIN can list and revoke keys for any
+user through the `/api/users/{userId}/api-keys` endpoints. These management
+endpoints require a JWT; API keys cannot manage keys. Keys are rejected when
+their owner is disabled or no longer has the DEVELOPER role. Send keys only
+over HTTPS and never place them in a URL.
+
+Use the created value only for the read-only API catalog routes:
+
+```http
+GET /api/apis?page=0&size=10
+X-API-Key: <apiKey-from-create-response>
+```
+
+API-key authentication is limited to `GET /api/apis` and
+`GET /api/apis/{apiId}` and always receives DEVELOPER-level access. It cannot
+access Admin endpoints or mutate the catalog. Requests containing both a
+Bearer credential and `X-API-Key` are rejected. The request logger records
+request metadata, not headers or bodies. This feature authenticates requests
+to APIForge's catalog; it is not an API gateway or a proxy for the remote APIs
+described by catalog entries.
 
 ### Example payloads
 

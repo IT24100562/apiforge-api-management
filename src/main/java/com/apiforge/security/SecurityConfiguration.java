@@ -7,6 +7,7 @@ import com.apiforge.service.JwtService;
 import tools.jackson.databind.ObjectMapper;
 import jakarta.servlet.DispatcherType;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -27,6 +28,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 
 @Configuration
@@ -43,6 +45,21 @@ public class SecurityConfiguration {
     public FilterRegistrationBean<JwtAuthenticationFilter> jwtFilterRegistration(
             JwtAuthenticationFilter filter) {
         FilterRegistrationBean<JwtAuthenticationFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
+    public ApiKeyAuthenticationFilter apiKeyAuthenticationFilter(
+            AuthenticationManager authenticationManager, ObjectMapper objectMapper) {
+        return new ApiKeyAuthenticationFilter(authenticationManager, objectMapper);
+    }
+
+    @Bean
+    public FilterRegistrationBean<ApiKeyAuthenticationFilter> apiKeyFilterRegistration(
+            ApiKeyAuthenticationFilter filter) {
+        FilterRegistrationBean<ApiKeyAuthenticationFilter> registration =
+                new FilterRegistrationBean<>(filter);
         registration.setEnabled(false);
         return registration;
     }
@@ -74,16 +91,20 @@ public class SecurityConfiguration {
     }
 
     @Bean
-    public AuthenticationManager authenticationManager(AuthenticationProvider authenticationProvider) {
-        return new ProviderManager(authenticationProvider);
+    public AuthenticationManager authenticationManager(
+            @Qualifier("authenticationProvider") AuthenticationProvider authenticationProvider,
+            ApiKeyAuthenticationProvider apiKeyAuthenticationProvider) {
+        return new ProviderManager(List.of(authenticationProvider, apiKeyAuthenticationProvider));
     }
 
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
+            ApiKeyAuthenticationFilter apiKeyAuthenticationFilter,
             JwtAuthenticationFilter jwtAuthenticationFilter,
             ApiRequestLoggingFilter apiRequestLoggingFilter,
-            AuthenticationProvider authenticationProvider,
+            @Qualifier("authenticationProvider") AuthenticationProvider authenticationProvider,
+            ApiKeyAuthenticationProvider apiKeyAuthenticationProvider,
             ObjectMapper objectMapper) throws Exception {
         return http
                 .csrf(csrf -> csrf.disable())
@@ -103,6 +124,11 @@ public class SecurityConfiguration {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/api/health", "/api/auth/login").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/api-keys").hasRole("DEVELOPER")
+                        .requestMatchers(HttpMethod.GET, "/api/api-keys")
+                        .hasAnyRole("ADMIN", "DEVELOPER")
+                        .requestMatchers(HttpMethod.DELETE, "/api/api-keys/**")
+                        .hasAnyRole("ADMIN", "DEVELOPER")
                         .requestMatchers("/api/users/**", "/api/roles/**").hasRole("ADMIN")
                         .requestMatchers("/api/logs/**", "/api/dashboard/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/apis", "/api/apis/**")
@@ -115,8 +141,10 @@ public class SecurityConfiguration {
                         .hasRole("ADMIN")
                         .requestMatchers("/api/apis/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
+                        .authenticationProvider(apiKeyAuthenticationProvider)
                         .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                         .addFilterBefore(apiRequestLoggingFilter, JwtAuthenticationFilter.class)
+                        .addFilterAfter(apiKeyAuthenticationFilter, ApiRequestLoggingFilter.class)
                         .build();
     }
 

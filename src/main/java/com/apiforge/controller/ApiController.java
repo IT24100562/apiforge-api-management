@@ -7,6 +7,8 @@ import com.apiforge.dto.ApiUpdateRequest;
 import com.apiforge.exception.InvalidRequestException;
 import com.apiforge.service.ApiService;
 import jakarta.validation.Valid;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -45,6 +47,10 @@ public class ApiController {
     }
 
     @GetMapping
+    @SecurityRequirements({
+            @SecurityRequirement(name = "bearerAuth"),
+            @SecurityRequirement(name = "apiKeyAuth")
+    })
     public ApiPageResponse findAll(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
@@ -106,6 +112,10 @@ public class ApiController {
     }
 
     @GetMapping("/{apiId}")
+    @SecurityRequirements({
+            @SecurityRequirement(name = "bearerAuth"),
+            @SecurityRequirement(name = "apiKeyAuth")
+    })
     public ApiResponse findById(@PathVariable Long apiId) {
         return apiService.findById(apiId);
     }
