@@ -67,6 +67,15 @@ request, so disabled accounts and changed roles take effect immediately.
   or deleted.
 - User deletion deactivates the account rather than physically removing it.
 
+Login requests are limited to 30 requests per client IP in a rolling 5-minute
+window and 10 requests per client IP plus normalized account identifier in a
+rolling 15-minute window. Successful and unsuccessful credential submissions
+both consume a request. Exceeding either limit returns HTTP `429` with a
+`Retry-After` header in seconds; this does not permanently lock the account.
+The client IP comes from the servlet connection address, not forwarded headers.
+The limiter uses bounded in-memory counters: counters reset on application
+restart and are not shared between backend instances.
+
 ## REST endpoints
 
 All endpoints are under `/api`. Except for health and login, endpoints require

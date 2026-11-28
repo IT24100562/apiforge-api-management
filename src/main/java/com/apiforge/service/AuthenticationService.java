@@ -15,13 +15,19 @@ public class AuthenticationService {
 
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
+    private final LoginRateLimiter loginRateLimiter;
 
-    public AuthenticationService(AuthenticationManager authenticationManager, JwtService jwtService) {
+    public AuthenticationService(
+            AuthenticationManager authenticationManager,
+            JwtService jwtService,
+            LoginRateLimiter loginRateLimiter) {
         this.authenticationManager = authenticationManager;
         this.jwtService = jwtService;
+        this.loginRateLimiter = loginRateLimiter;
     }
 
-    public LoginResponse login(LoginRequest request) {
+    public LoginResponse login(LoginRequest request, String clientIp) {
+        loginRateLimiter.checkRequest(clientIp, request.email());
         if (request.password().getBytes(StandardCharsets.UTF_8).length > 72) {
             throw new InvalidRequestException(
                     "Password exceeds the maximum supported encoded length");
