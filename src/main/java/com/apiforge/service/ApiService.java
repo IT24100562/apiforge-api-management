@@ -26,8 +26,10 @@ public class ApiService {
     }
 
     @Transactional(readOnly = true)
-    public Page<ApiResponse> findAll(Pageable pageable) {
-        return apiRepository.findAll(pageable).map(ApiService::toResponse);
+    public Page<ApiResponse> findAll(
+            Pageable pageable, String search, String httpMethod, String status) {
+        return apiRepository.searchApis(search, httpMethod, status, pageable)
+                .map(ApiService::toResponse);
     }
 
     @Transactional(readOnly = true)

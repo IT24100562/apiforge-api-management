@@ -1,9 +1,27 @@
 package com.apiforge.repository;
 
 import com.apiforge.entity.Api;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface ApiRepository extends JpaRepository<Api, Long> {
 
     long countByStatusIgnoreCase(String status);
+
+    @Query("""
+            select api from Api api
+            where (:search is null
+                or lower(api.name) like lower(concat('%', :search, '%'))
+                or lower(coalesce(api.description, '')) like lower(concat('%', :search, '%')))
+              and (:httpMethod is null or upper(api.httpMethod) = :httpMethod)
+              and (:status is null or upper(api.status) = :status)
+            """)
+    Page<Api> searchApis(
+            @Param("search") String search,
+            @Param("httpMethod") String httpMethod,
+            @Param("status") String status,
+            Pageable pageable);
 }

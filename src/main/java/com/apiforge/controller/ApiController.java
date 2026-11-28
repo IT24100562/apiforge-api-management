@@ -23,12 +23,16 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.net.URI;
+import java.util.Locale;
 import java.util.Set;
 
 @RestController
 @RequestMapping("/api/apis")
 public class ApiController {
 
+    private static final Set<String> SUPPORTED_HTTP_METHODS = Set.of(
+            "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD");
+    private static final Set<String> SUPPORTED_STATUSES = Set.of("ACTIVE");
     private static final Set<String> SORTABLE_FIELDS = Set.of(
             "id", "apiId", "name", "description", "baseUrl", "endpoint",
             "httpMethod", "status", "createdAt", "updatedAt");
@@ -44,7 +48,10 @@ public class ApiController {
     public ApiPageResponse findAll(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
-            @RequestParam(defaultValue = "createdAt,desc") String sort) {
+            @RequestParam(defaultValue = "createdAt,desc") String sort,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String httpMethod,
+            @RequestParam(required = false) String status) {
         if (page < 0) {
             throw new InvalidRequestException("page must be non-negative");
         }
@@ -52,8 +59,13 @@ public class ApiController {
             throw new InvalidRequestException("size must be between 1 and 100");
         }
 
+        String normalizedHttpMethod = normalizeHttpMethod(httpMethod);
+        String normalizedStatus = normalizeStatus(status);
         Page<ApiResponse> result = apiService.findAll(
-                PageRequest.of(page, size, parseSort(sort)));
+                PageRequest.of(page, size, parseSort(sort)),
+                normalizeSearch(search),
+                normalizedHttpMethod,
+                normalizedStatus);
         return new ApiPageResponse(
                 result.getContent(),
                 result.getTotalElements(),
@@ -63,6 +75,34 @@ public class ApiController {
                 result.isFirst(),
                 result.isLast(),
                 result.isEmpty());
+    }
+
+    private String normalizeSearch(String search) {
+        return search == null || search.isBlank() ? null : search.trim();
+    }
+
+    private String normalizeHttpMethod(String httpMethod) {
+        if (httpMethod == null || httpMethod.isBlank()) {
+            return null;
+        }
+
+        String normalizedMethod = httpMethod.trim().toUpperCase(Locale.ROOT);
+        if (!SUPPORTED_HTTP_METHODS.contains(normalizedMethod)) {
+            throw new InvalidRequestException("httpMethod must be a supported HTTP method");
+        }
+        return normalizedMethod;
+    }
+
+    private String normalizeStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+
+        String normalizedStatus = status.trim().toUpperCase(Locale.ROOT);
+        if (!SUPPORTED_STATUSES.contains(normalizedStatus)) {
+            throw new InvalidRequestException("status must be a supported API status");
+        }
+        return normalizedStatus;
     }
 
     @GetMapping("/{apiId}")

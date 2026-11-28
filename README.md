@@ -100,11 +100,26 @@ strings are not recorded. Audit events record the actor, action, entity type,
 and entity ID.
 
 The API catalog accepts `page` (default `0`), `size` (default `10`), and
-`sort` (default `createdAt,desc`). Sort values use `field,asc` or `field,desc`;
-sortable fields are `id` (alias for `apiId`), `apiId`, `name`, `description`,
-`baseUrl`, `endpoint`, `httpMethod`, `status`, `createdAt`, and `updatedAt`.
-When sorting by another field, `apiId` ascending is added as a stable
-tie-breaker. The response contains
+`sort` (default `createdAt,desc`), plus optional `search`, `httpMethod`, and
+`status` filters. `search` performs a case-insensitive partial match against
+the API name or description. `httpMethod` matches a supported HTTP method
+(`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, or `HEAD`), and `status`
+currently accepts the defined API status `ACTIVE`. Method and status matching
+is case-insensitive. Unsupported status values return HTTP `400`. Filters can
+be combined and are applied before pagination;
+omitting a filter leaves that field unrestricted. Sort values use
+`field,asc` or `field,desc`; sortable fields are `id` (alias for `apiId`),
+`apiId`, `name`, `description`, `baseUrl`, `endpoint`, `httpMethod`, `status`,
+`createdAt`, and `updatedAt`. When sorting by another field, `apiId` ascending
+is added as a stable tie-breaker. For example:
+
+```text
+/api/apis?search=inventory&page=0&size=10&sort=name,asc
+/api/apis?httpMethod=GET&status=ACTIVE&page=0&size=20
+/api/apis?search=internal&httpMethod=POST&status=ACTIVE
+```
+
+The response contains
 `content` with the existing API response objects, plus `totalElements`,
 `totalPages`, `size`, `number`, `first`, `last`, and `empty`.
 
