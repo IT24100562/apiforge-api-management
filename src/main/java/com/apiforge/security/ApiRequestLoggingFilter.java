@@ -1,5 +1,6 @@
 package com.apiforge.security;
 
+import com.apiforge.service.ApiKeyService;
 import com.apiforge.service.ApiRequestLogService;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
@@ -14,6 +15,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.concurrent.TimeUnit;
 
 public class ApiRequestLoggingFilter extends OncePerRequestFilter {
@@ -21,9 +23,12 @@ public class ApiRequestLoggingFilter extends OncePerRequestFilter {
     private static final Logger logger = LoggerFactory.getLogger(ApiRequestLoggingFilter.class);
 
     private final ApiRequestLogService requestLogService;
+    private final ApiKeyService apiKeyService;
 
-    public ApiRequestLoggingFilter(ApiRequestLogService requestLogService) {
+    public ApiRequestLoggingFilter(
+            ApiRequestLogService requestLogService, ApiKeyService apiKeyService) {
         this.requestLogService = requestLogService;
+        this.apiKeyService = apiKeyService;
     }
 
     @Override
@@ -56,14 +61,33 @@ public class ApiRequestLoggingFilter extends OncePerRequestFilter {
                     ? userDetails.getUsername()
                     : null;
             int statusCode = requestFailed ? HttpServletResponse.SC_INTERNAL_SERVER_ERROR : response.getStatus();
+            long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime);
+            String path = request.getRequestURI().substring(request.getContextPath().length());
+
+            try {
+                if (authentication instanceof ApiKeyAuthenticationToken apiKeyAuthentication
+                        && authentication.isAuthenticated()
+                        && apiKeyAuthentication.getApiKeyId() != null
+                        && apiKeyAuthentication.getOwnerId() != null) {
+                    apiKeyService.recordUsage(
+                            apiKeyAuthentication.getApiKeyId(),
+                            request.getMethod(),
+                            path,
+                            statusCode,
+                            durationMs,
+                            Instant.now());
+                }
+            } catch (RuntimeException exception) {
+                logger.warn("Unable to persist API key usage for {} request", request.getMethod());
+            }
 
             try {
                 requestLogService.record(
                         username,
                         request.getMethod(),
-                        request.getRequestURI().substring(request.getContextPath().length()),
+                        path,
                         statusCode,
-                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime),
+                        durationMs,
                         request.getRemoteAddr());
             } catch (RuntimeException exception) {
                 logger.warn("Unable to persist API request log for {} request", request.getMethod());

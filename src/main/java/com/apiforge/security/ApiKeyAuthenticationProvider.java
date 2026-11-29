@@ -67,7 +67,8 @@ public class ApiKeyAuthenticationProvider implements AuthenticationProvider {
                 .password("")
                 .authorities(new SimpleGrantedAuthority("ROLE_DEVELOPER"))
                 .build();
-        return ApiKeyAuthenticationToken.authenticated(principal);
+        return ApiKeyAuthenticationToken.authenticated(
+                principal, storedKey.getApiKeyId(), owner.getUserId());
     }
 
     @Override

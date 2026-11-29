@@ -3,12 +3,20 @@ package com.apiforge.service;
 import com.apiforge.dto.ApiKeyCreateRequest;
 import com.apiforge.dto.ApiKeyCreatedResponse;
 import com.apiforge.dto.ApiKeyResponse;
+import com.apiforge.dto.ApiKeyUsageResponse;
+import com.apiforge.dto.ApiKeyUsageSummaryResponse;
 import com.apiforge.entity.ApiKey;
+import com.apiforge.entity.ApiKeyUsage;
 import com.apiforge.entity.ApiUser;
 import com.apiforge.exception.InvalidRequestException;
 import com.apiforge.exception.ResourceNotFoundException;
 import com.apiforge.repository.ApiKeyRepository;
+import com.apiforge.repository.ApiKeyUsageRepository;
 import com.apiforge.repository.ApiUserRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -25,18 +33,25 @@ public class ApiKeyService {
 
     private static final String DEVELOPER_ROLE = "DEVELOPER";
     private static final Duration MAXIMUM_VALIDITY = Duration.ofDays(90);
+    private static final Duration MAXIMUM_ANALYTICS_RANGE = Duration.ofDays(90);
+    private static final Duration DEFAULT_ANALYTICS_RANGE = Duration.ofDays(30);
+    private static final List<String> USAGE_SORT_FIELDS = List.of(
+            "usageId", "httpMethod", "path", "statusCode", "durationMs", "createdAt");
 
     private final ApiKeyRepository apiKeyRepository;
+    private final ApiKeyUsageRepository apiKeyUsageRepository;
     private final ApiUserRepository userRepository;
     private final ApiKeyCryptography apiKeyCryptography;
     private final AuditLogService auditLogService;
 
     public ApiKeyService(
             ApiKeyRepository apiKeyRepository,
+            ApiKeyUsageRepository apiKeyUsageRepository,
             ApiUserRepository userRepository,
             ApiKeyCryptography apiKeyCryptography,
             AuditLogService auditLogService) {
         this.apiKeyRepository = apiKeyRepository;
+        this.apiKeyUsageRepository = apiKeyUsageRepository;
         this.userRepository = userRepository;
         this.apiKeyCryptography = apiKeyCryptography;
         this.auditLogService = auditLogService;
@@ -95,14 +110,152 @@ public class ApiKeyService {
         revoke(apiKeyId, owner);
     }
 
+    public void recordUsage(
+            Long apiKeyId,
+            String httpMethod,
+            String path,
+            int statusCode,
+            long durationMs,
+            Instant createdAt) {
+        ApiKey apiKey = apiKeyRepository.getReferenceById(apiKeyId);
+        apiKeyUsageRepository.save(new ApiKeyUsage(
+                apiKey, httpMethod, path, statusCode, durationMs, createdAt));
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ApiKeyUsageResponse> findUsageForCurrentUser(
+            Long apiKeyId, int page, int size, String sort, Instant from, Instant to) {
+        ApiUser owner = findCurrentUser();
+        return findUsageForOwner(apiKeyId, owner, page, size, sort, from, to);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ApiKeyUsageResponse> findUsageForUser(
+            Long userId, Long apiKeyId, int page, int size, String sort, Instant from, Instant to) {
+        ApiUser owner = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + userId));
+        return findUsageForOwner(apiKeyId, owner, page, size, sort, from, to);
+    }
+
+    @Transactional(readOnly = true)
+    public ApiKeyUsageSummaryResponse summarizeUsageForCurrentUser(
+            Long apiKeyId, Instant from, Instant to) {
+        ApiUser owner = findCurrentUser();
+        return summarizeUsageForOwner(apiKeyId, owner, from, to);
+    }
+
+    @Transactional(readOnly = true)
+    public ApiKeyUsageSummaryResponse summarizeUsageForUser(
+            Long userId, Long apiKeyId, Instant from, Instant to) {
+        ApiUser owner = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + userId));
+        return summarizeUsageForOwner(apiKeyId, owner, from, to);
+    }
+
     private void revoke(Long apiKeyId, ApiUser owner) {
-        ApiKey apiKey = apiKeyRepository
-                .findByApiKeyIdAndOwner_UserId(apiKeyId, owner.getUserId())
-                .orElseThrow(() -> new ResourceNotFoundException("API key not found"));
+        ApiKey apiKey = findKeyForOwner(apiKeyId, owner);
         if (apiKey.getRevokedAt() == null) {
             apiKey.setRevokedAt(Instant.now());
             auditLogService.record("REVOKE", "API_KEY", apiKey.getApiKeyId());
         }
+    }
+
+    private Page<ApiKeyUsageResponse> findUsageForOwner(
+            Long apiKeyId, ApiUser owner, int page, int size, String sort, Instant from, Instant to) {
+        findKeyForOwner(apiKeyId, owner);
+        validatePagination(page, size);
+        Pageable pageable = PageRequest.of(page, size, parseUsageSort(sort));
+        Page<ApiKeyUsage> usagePage;
+        if (from == null && to == null) {
+            usagePage = apiKeyUsageRepository.findAllByApiKey_ApiKeyIdAndApiKey_Owner_UserId(
+                    apiKeyId, owner.getUserId(), pageable);
+        } else {
+            DateRange range = validateRequestedRange(from, to);
+            usagePage = apiKeyUsageRepository
+                    .findAllByApiKey_ApiKeyIdAndApiKey_Owner_UserIdAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(
+                            apiKeyId, owner.getUserId(), range.from(), range.to(), pageable);
+        }
+        return usagePage.map(ApiKeyService::toUsageResponse);
+    }
+
+    private ApiKeyUsageSummaryResponse summarizeUsageForOwner(
+            Long apiKeyId, ApiUser owner, Instant from, Instant to) {
+        findKeyForOwner(apiKeyId, owner);
+        DateRange range = resolveSummaryRange(from, to);
+        ApiKeyUsageRepository.SummaryProjection summary = apiKeyUsageRepository.summarize(
+                apiKeyId, owner.getUserId(), range.from(), range.to());
+        return new ApiKeyUsageSummaryResponse(
+                apiKeyId,
+                range.from(),
+                range.to(),
+                summary.getRequestCount(),
+                summary.getSuccessfulRequests(),
+                summary.getClientErrorRequests(),
+                summary.getServerErrorRequests(),
+                summary.getAverageDurationMs());
+    }
+
+    private ApiKey findKeyForOwner(Long apiKeyId, ApiUser owner) {
+        return apiKeyRepository.findByApiKeyIdAndOwner_UserId(apiKeyId, owner.getUserId())
+                .orElseThrow(() -> new ResourceNotFoundException("API key not found"));
+    }
+
+    private static void validatePagination(int page, int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw new InvalidRequestException(
+                    "page must be non-negative and size must be between 1 and 100");
+        }
+    }
+
+    private static Sort parseUsageSort(String sort) {
+        String[] parts = sort.split(",", -1);
+        if (parts.length != 2) {
+            throw new InvalidRequestException("sort must use the format field,direction");
+        }
+        String field = parts[0].trim();
+        String direction = parts[1].trim();
+        if (!USAGE_SORT_FIELDS.contains(field)) {
+            throw new InvalidRequestException("sort field is not supported");
+        }
+        if (!direction.equalsIgnoreCase("asc") && !direction.equalsIgnoreCase("desc")) {
+            throw new InvalidRequestException("sort direction must be asc or desc");
+        }
+        Sort.Direction sortDirection = Sort.Direction.fromString(direction);
+        Sort sortByField = Sort.by(sortDirection, field);
+        return "usageId".equals(field)
+                ? sortByField
+                : sortByField.and(Sort.by(Sort.Direction.ASC, "usageId"));
+    }
+
+    private static DateRange resolveSummaryRange(Instant from, Instant to) {
+        Instant now = Instant.now();
+        if (from == null && to == null) {
+            return new DateRange(now.minus(DEFAULT_ANALYTICS_RANGE), now);
+        }
+        return validateRequestedRange(from, to);
+    }
+
+    private static DateRange validateRequestedRange(Instant from, Instant to) {
+        if (from == null || to == null || !from.isBefore(to)) {
+            throw new InvalidRequestException("from and to must be provided as an increasing range");
+        }
+        Instant now = Instant.now();
+        if (to.isAfter(now)) {
+            throw new InvalidRequestException("to must not be in the future");
+        }
+        Duration requestedRange;
+        try {
+            requestedRange = Duration.between(from, to);
+        } catch (ArithmeticException exception) {
+            throw new InvalidRequestException("Usage date ranges cannot exceed 90 days");
+        }
+        if (requestedRange.compareTo(MAXIMUM_ANALYTICS_RANGE) > 0) {
+            throw new InvalidRequestException("Usage date ranges cannot exceed 90 days");
+        }
+        return new DateRange(from, to);
+    }
+
+    private record DateRange(Instant from, Instant to) {
     }
 
     private ApiUser findCurrentUser() {
@@ -133,5 +286,16 @@ public class ApiKeyService {
                 apiKey.getCreatedAt(),
                 apiKey.getExpiresAt(),
                 apiKey.getRevokedAt());
+    }
+
+    private static ApiKeyUsageResponse toUsageResponse(ApiKeyUsage usage) {
+        return new ApiKeyUsageResponse(
+                usage.getUsageId(),
+                usage.getApiKey().getApiKeyId(),
+                usage.getHttpMethod(),
+                usage.getPath(),
+                usage.getStatusCode(),
+                usage.getDurationMs(),
+                usage.getCreatedAt());
     }
 }

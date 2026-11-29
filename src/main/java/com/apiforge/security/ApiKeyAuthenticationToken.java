@@ -7,18 +7,24 @@ import org.springframework.security.core.userdetails.UserDetails;
 public final class ApiKeyAuthenticationToken extends AbstractAuthenticationToken {
 
     private final Object principal;
+    private final Long apiKeyId;
+    private final Long ownerId;
     private String credentials;
 
     private ApiKeyAuthenticationToken(String credentials) {
         super(AuthorityUtils.NO_AUTHORITIES);
         this.principal = null;
+        this.apiKeyId = null;
+        this.ownerId = null;
         this.credentials = credentials;
         super.setAuthenticated(false);
     }
 
-    private ApiKeyAuthenticationToken(UserDetails principal) {
+    private ApiKeyAuthenticationToken(UserDetails principal, Long apiKeyId, Long ownerId) {
         super(principal.getAuthorities());
         this.principal = principal;
+        this.apiKeyId = apiKeyId;
+        this.ownerId = ownerId;
         this.credentials = null;
         super.setAuthenticated(true);
     }
@@ -27,8 +33,17 @@ public final class ApiKeyAuthenticationToken extends AbstractAuthenticationToken
         return new ApiKeyAuthenticationToken(credentials);
     }
 
-    public static ApiKeyAuthenticationToken authenticated(UserDetails principal) {
-        return new ApiKeyAuthenticationToken(principal);
+    public static ApiKeyAuthenticationToken authenticated(
+            UserDetails principal, Long apiKeyId, Long ownerId) {
+        return new ApiKeyAuthenticationToken(principal, apiKeyId, ownerId);
+    }
+
+    public Long getApiKeyId() {
+        return apiKeyId;
+    }
+
+    public Long getOwnerId() {
+        return ownerId;
     }
 
     @Override

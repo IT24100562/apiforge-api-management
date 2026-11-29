@@ -96,8 +96,12 @@ GET endpoints described below.
 | POST | `/api/api-keys` | DEVELOPER (JWT) | Create a key for the authenticated developer; raw key shown once |
 | GET | `/api/api-keys` | ADMIN, DEVELOPER (JWT) | List the authenticated user's key metadata |
 | DELETE | `/api/api-keys/{apiKeyId}` | ADMIN, DEVELOPER (JWT) | Revoke the authenticated user's key |
+| GET | `/api/api-keys/{apiKeyId}/usage` | ADMIN, DEVELOPER (JWT; own key only) | Page through usage for an owned key |
+| GET | `/api/api-keys/{apiKeyId}/usage/summary` | ADMIN, DEVELOPER (JWT; own key only) | Summarize usage for an owned key |
 | GET | `/api/users/{userId}/api-keys` | ADMIN (JWT) | List a user's key metadata |
 | DELETE | `/api/users/{userId}/api-keys/{apiKeyId}` | ADMIN (JWT) | Revoke a user's key |
+| GET | `/api/users/{userId}/api-keys/{apiKeyId}/usage` | ADMIN (JWT) | Page through usage for a user's key |
+| GET | `/api/users/{userId}/api-keys/{apiKeyId}/usage/summary` | ADMIN (JWT) | Summarize usage for a user's key |
 | GET | `/api/users?page=0&size=10&sort=createdAt,desc` | ADMIN | Page and sort users |
 | GET | `/api/users/{userId}` | ADMIN | Read one user |
 | POST | `/api/users` | ADMIN | Provision a user; omitted role list defaults to DEVELOPER |
@@ -115,6 +119,30 @@ Page sizes are limited to 1–100. Request logs contain method, URI path, status
 duration, client IP, and authenticated username; request bodies and query
 strings are not recorded. Audit events record the actor, action, entity type,
 and entity ID.
+
+### API key usage analytics
+
+Only requests authenticated with a valid API key are recorded as API-key
+usage. This includes requests whose final response is 4xx or 5xx; failed key
+authentication and JWT-only requests are not included. As API keys remain
+restricted to the read-only API catalog routes, usage records describe those
+APIForge catalog requests, not calls to external APIs.
+
+Developers can retrieve history and summary data for their own keys. Admins can
+retrieve the same data under a specific user's key. History accepts `page`
+(default `0`), `size` (default `20`, maximum `100`), and `sort` (default
+`createdAt,desc`). Supported sort fields are `usageId`, `httpMethod`, `path`,
+`statusCode`, `durationMs`, and `createdAt`; directions are `asc` or `desc`.
+Optional `from` and `to` values must both be ISO-8601 instants, with `from`
+before `to`, `to` no later than the current time, and a range no greater than
+90 days. History without a range returns all available records.
+
+Summary endpoints accept the same optional date range; when omitted, they
+summarize the last 30 days. The `from` bound is inclusive and `to` is
+exclusive. Summaries report total requests, responses below 400, 4xx responses,
+5xx responses, and average duration in milliseconds. Usage records store the
+API key ID, method, URI path, status, duration, and timestamp. They do not
+store key secrets, headers, request bodies, query strings, or client IPs.
 
 The API catalog accepts `page` (default `0`), `size` (default `10`), and
 `sort` (default `createdAt,desc`), plus optional `search`, `httpMethod`, and
@@ -251,6 +279,7 @@ The existing `apis` table is retained. Hibernate schema updates add:
 - `roles`: unique role names.
 - `app_user_roles`: many-to-many user/role assignments.
 - `api_request_logs`: request metadata and query-supporting indexes.
+- `api_key_usage`: API-key request metadata and key/time index.
 - `audit_logs`: management actions and timestamps.
 
 There are no migration scripts in this starter. Back up the database and review
@@ -258,8 +287,8 @@ the generated schema changes before using existing or production data.
 
 ## Manual verification checklist
 
-No test classes or automated test/build commands were run for this implementation.
-Manually verify with your mentor:
+Compile-only validation does not replace runtime verification. Manually verify
+with your mentor:
 
 1. Startup with MySQL available, a strong JWT secret, and bootstrap admin values;
    then restart with an existing enabled admin and without bootstrap values.
@@ -276,8 +305,13 @@ Manually verify with your mentor:
    restrictions.
 7. Request and audit log fields, pagination bounds, and that request bodies and
    query strings are absent from stored logs.
-8. Dashboard counts against known API, user, and request-log rows.
-9. Hibernate schema updates on a disposable database before using an existing
+8. API-key usage recording for successful authentication with 2xx, 4xx, and
+   5xx responses; verify invalid keys and JWT-only requests are not recorded.
+9. Developer key ownership, admin user/key ownership, pagination, sorting,
+   summary date bounds, and absence of secrets, query strings, bodies, and IPs
+   in usage records.
+10. Dashboard counts against known API, user, and request-log rows.
+11. Hibernate schema updates on a disposable database before using an existing
    database.
 
 ## Known limitations
@@ -288,7 +322,7 @@ Manually verify with your mentor:
   explicit application permissions.
 - API registry records describe endpoints; this backend does not proxy or
   execute calls to the registered remote APIs.
-- Request and audit logs have no retention or export policy yet.
+- Request, API-key usage, and audit logs have no retention or export policy yet.
 - Existing `ddl-auto=update` is convenient for development but is not a
   production migration strategy.
 - No automated tests or runtime verification have been performed.

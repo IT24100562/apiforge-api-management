@@ -1,6 +1,7 @@
 package com.apiforge.security;
 
 import com.apiforge.dto.ApiErrorResponse;
+import com.apiforge.service.ApiKeyService;
 import com.apiforge.service.ApiRequestLogService;
 import com.apiforge.service.ApiUserDetailsService;
 import com.apiforge.service.JwtService;
@@ -65,8 +66,9 @@ public class SecurityConfiguration {
     }
 
     @Bean
-    public ApiRequestLoggingFilter apiRequestLoggingFilter(ApiRequestLogService requestLogService) {
-        return new ApiRequestLoggingFilter(requestLogService);
+    public ApiRequestLoggingFilter apiRequestLoggingFilter(
+            ApiRequestLogService requestLogService, ApiKeyService apiKeyService) {
+        return new ApiRequestLoggingFilter(requestLogService, apiKeyService);
     }
 
     @Bean
@@ -125,6 +127,11 @@ public class SecurityConfiguration {
                         .requestMatchers("/api/health", "/api/auth/login").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/api-keys").hasRole("DEVELOPER")
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/api-keys/*/usage",
+                                "/api/api-keys/*/usage/summary")
+                        .hasAnyRole("ADMIN", "DEVELOPER")
                         .requestMatchers(HttpMethod.GET, "/api/api-keys")
                         .hasAnyRole("ADMIN", "DEVELOPER")
                         .requestMatchers(HttpMethod.DELETE, "/api/api-keys/**")
