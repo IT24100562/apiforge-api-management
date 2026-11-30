@@ -19,7 +19,7 @@ public class OpenApiConfiguration {
                 .info(new Info()
                         .title("APIForge Backend API")
                         .version("1.0.0")
-                        .description("API registry, user and role management, request logs, and dashboard."))
+                        .description("API registry, user and role management, API-key quotas, request logs, and dashboard."))
                 .components(new Components()
                         .addSecuritySchemes(bearerScheme, new SecurityScheme()
                                 .type(SecurityScheme.Type.HTTP)

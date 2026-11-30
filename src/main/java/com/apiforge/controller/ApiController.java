@@ -4,11 +4,16 @@ import com.apiforge.dto.ApiCreateRequest;
 import com.apiforge.dto.ApiPageResponse;
 import com.apiforge.dto.ApiResponse;
 import com.apiforge.dto.ApiUpdateRequest;
+import com.apiforge.dto.ApiErrorResponse;
 import com.apiforge.exception.InvalidRequestException;
 import com.apiforge.service.ApiService;
 import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -47,6 +52,30 @@ public class ApiController {
     }
 
     @GetMapping
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "200",
+                    description = "Catalog page. Rate-limit headers are present for enabled API keys.",
+                    headers = {
+                            @Header(name = "RateLimit-Limit", description = "Configured requests per fixed window"),
+                            @Header(name = "RateLimit-Remaining", description = "Admitted requests remaining in this window"),
+                            @Header(name = "RateLimit-Reset", description = "Seconds until the fixed window resets")
+                    }),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "429",
+                    description = "API-key request limit exceeded",
+                    headers = {
+                            @Header(name = "Retry-After", description = "Seconds until requests can be admitted again"),
+                            @Header(name = "RateLimit-Limit", description = "Configured requests per fixed window"),
+                            @Header(name = "RateLimit-Remaining", description = "Zero while the limit is exceeded"),
+                            @Header(name = "RateLimit-Reset", description = "Seconds until the fixed window resets")
+                    },
+                    content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "503",
+                    description = "Rate-limit storage is unavailable; the request is not allowed through",
+                    content = @Content(schema = @Schema(implementation = ApiErrorResponse.class)))
+    })
     @SecurityRequirements({
             @SecurityRequirement(name = "bearerAuth"),
             @SecurityRequirement(name = "apiKeyAuth")
@@ -112,6 +141,30 @@ public class ApiController {
     }
 
     @GetMapping("/{apiId}")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "200",
+                    description = "Catalog entry. Rate-limit headers are present for enabled API keys.",
+                    headers = {
+                            @Header(name = "RateLimit-Limit", description = "Configured requests per fixed window"),
+                            @Header(name = "RateLimit-Remaining", description = "Admitted requests remaining in this window"),
+                            @Header(name = "RateLimit-Reset", description = "Seconds until the fixed window resets")
+                    }),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "429",
+                    description = "API-key request limit exceeded",
+                    headers = {
+                            @Header(name = "Retry-After", description = "Seconds until requests can be admitted again"),
+                            @Header(name = "RateLimit-Limit", description = "Configured requests per fixed window"),
+                            @Header(name = "RateLimit-Remaining", description = "Zero while the limit is exceeded"),
+                            @Header(name = "RateLimit-Reset", description = "Seconds until the fixed window resets")
+                    },
+                    content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "503",
+                    description = "Rate-limit storage is unavailable; the request is not allowed through",
+                    content = @Content(schema = @Schema(implementation = ApiErrorResponse.class)))
+    })
     @SecurityRequirements({
             @SecurityRequirement(name = "bearerAuth"),
             @SecurityRequirement(name = "apiKeyAuth")

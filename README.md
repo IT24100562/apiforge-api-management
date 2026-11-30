@@ -98,10 +98,13 @@ GET endpoints described below.
 | DELETE | `/api/api-keys/{apiKeyId}` | ADMIN, DEVELOPER (JWT) | Revoke the authenticated user's key |
 | GET | `/api/api-keys/{apiKeyId}/usage` | ADMIN, DEVELOPER (JWT; own key only) | Page through usage for an owned key |
 | GET | `/api/api-keys/{apiKeyId}/usage/summary` | ADMIN, DEVELOPER (JWT; own key only) | Summarize usage for an owned key |
+| GET | `/api/api-keys/{apiKeyId}/quota` | DEVELOPER (JWT; own key only) | Read the current policy and quota |
 | GET | `/api/users/{userId}/api-keys` | ADMIN (JWT) | List a user's key metadata |
 | DELETE | `/api/users/{userId}/api-keys/{apiKeyId}` | ADMIN (JWT) | Revoke a user's key |
 | GET | `/api/users/{userId}/api-keys/{apiKeyId}/usage` | ADMIN (JWT) | Page through usage for a user's key |
 | GET | `/api/users/{userId}/api-keys/{apiKeyId}/usage/summary` | ADMIN (JWT) | Summarize usage for a user's key |
+| GET | `/api/users/{userId}/api-keys/{apiKeyId}/rate-limit` | ADMIN (JWT) | Read a user's key policy and current quota |
+| PUT | `/api/users/{userId}/api-keys/{apiKeyId}/rate-limit` | ADMIN (JWT) | Enable/disable or update a user's key policy |
 | GET | `/api/users?page=0&size=10&sort=createdAt,desc` | ADMIN | Page and sort users |
 | GET | `/api/users/{userId}` | ADMIN | Read one user |
 | POST | `/api/users` | ADMIN | Provision a user; omitted role list defaults to DEVELOPER |
@@ -143,6 +146,56 @@ exclusive. Summaries report total requests, responses below 400, 4xx responses,
 5xx responses, and average duration in milliseconds. Usage records store the
 API key ID, method, URI path, status, duration, and timestamp. They do not
 store key secrets, headers, request bodies, query strings, or client IPs.
+
+### API key rate limits and quota
+
+Each API key has a persistent rate-limit policy. New keys default to **60
+requests per 60 seconds**. Existing keys are backfilled at application startup.
+An unavailable policy or rate-limit storage failure does not allow the API
+request through; the request receives HTTP `503` until enforcement is available.
+
+API-key-authenticated requests to `GET /api/apis` and `GET /api/apis/{apiId}`
+use a fixed UTC window. The window starts at the UTC epoch-aligned boundary
+for its configured length. For example, a 60-second policy resets at each
+UTC minute boundary. Admitted requests increment the quota; rejected requests
+do not. A policy update resets that key's counter in the current UTC-aligned
+window; normal resets continue at the configured window boundaries.
+
+An Admin can read or update a policy using the user-scoped endpoints above.
+The `PUT` request requires all fields and validates `requestLimit` from 1 to
+10,000, `windowSeconds` from 1 to 3,600, and `enabled` as a boolean:
+
+```json
+{
+  "enabled": true,
+  "requestLimit": 120,
+  "windowSeconds": 60
+}
+```
+
+Developers can read quota only for their own keys with
+`GET /api/api-keys/{apiKeyId}/quota`. Developers cannot modify policies, and
+an ownership mismatch returns `404` without revealing another user's policy.
+An explicitly disabled policy admits valid API-key catalog requests without
+quota accounting or rate-limit headers; disabling is Admin-only and audited.
+A missing policy is not treated as disabled.
+
+Enabled API-key responses include `RateLimit-Limit`,
+`RateLimit-Remaining`, and `RateLimit-Reset`. The reset value is the number of
+seconds until the end of the current window, rounded up. When the limit is
+exceeded, the API returns `429 Too Many Requests`, the standard API error
+body, `Retry-After` in seconds, and the same rate-limit headers (remaining is
+zero). Rate-limited calls remain visible in API-key usage history with status
+429; JWT-only calls do not consume API-key quota.
+
+Counters are stored in MySQL and updated in a transaction under a lock on the
+individual key's policy row. This prevents concurrent requests using the
+same key from exceeding the limit while allowing different keys to proceed
+independently, and counters survive application restarts and are shared by
+instances using the same database. The row lock and database write add work
+to every enabled API-key request. Fixed windows can allow a burst around a
+window boundary; these limits apply to APIForge's catalog endpoints, not to
+external API execution, since APIForge is not an executing gateway or proxy.
 
 The API catalog accepts `page` (default `0`), `size` (default `10`), and
 `sort` (default `createdAt,desc`), plus optional `search`, `httpMethod`, and

@@ -6,13 +6,16 @@ import com.apiforge.dto.ApiKeyResponse;
 import com.apiforge.dto.ApiKeyUsageResponse;
 import com.apiforge.dto.ApiKeyUsageSummaryResponse;
 import com.apiforge.entity.ApiKey;
+import com.apiforge.entity.ApiKeyRateLimitPolicy;
 import com.apiforge.entity.ApiKeyUsage;
 import com.apiforge.entity.ApiUser;
 import com.apiforge.exception.InvalidRequestException;
 import com.apiforge.exception.ResourceNotFoundException;
 import com.apiforge.repository.ApiKeyRepository;
+import com.apiforge.repository.ApiKeyRateLimitPolicyRepository;
 import com.apiforge.repository.ApiKeyUsageRepository;
 import com.apiforge.repository.ApiUserRepository;
+import com.apiforge.security.ApiUserPrincipal;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -25,7 +28,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
 
 @Service
 @Transactional
@@ -39,6 +41,7 @@ public class ApiKeyService {
             "usageId", "httpMethod", "path", "statusCode", "durationMs", "createdAt");
 
     private final ApiKeyRepository apiKeyRepository;
+    private final ApiKeyRateLimitPolicyRepository rateLimitPolicyRepository;
     private final ApiKeyUsageRepository apiKeyUsageRepository;
     private final ApiUserRepository userRepository;
     private final ApiKeyCryptography apiKeyCryptography;
@@ -46,11 +49,13 @@ public class ApiKeyService {
 
     public ApiKeyService(
             ApiKeyRepository apiKeyRepository,
+            ApiKeyRateLimitPolicyRepository rateLimitPolicyRepository,
             ApiKeyUsageRepository apiKeyUsageRepository,
             ApiUserRepository userRepository,
             ApiKeyCryptography apiKeyCryptography,
             AuditLogService auditLogService) {
         this.apiKeyRepository = apiKeyRepository;
+        this.rateLimitPolicyRepository = rateLimitPolicyRepository;
         this.apiKeyUsageRepository = apiKeyUsageRepository;
         this.userRepository = userRepository;
         this.apiKeyCryptography = apiKeyCryptography;
@@ -76,6 +81,13 @@ public class ApiKeyService {
         apiKey.setExpiresAt(request.expiresAt());
 
         ApiKey saved = apiKeyRepository.save(apiKey);
+        rateLimitPolicyRepository.save(new ApiKeyRateLimitPolicy(
+                saved,
+                true,
+                ApiKeyRateLimitPolicy.DEFAULT_REQUEST_LIMIT,
+                ApiKeyRateLimitPolicy.DEFAULT_WINDOW_SECONDS,
+                0,
+                Instant.now()));
         auditLogService.record("CREATE", "API_KEY", saved.getApiKeyId());
         return toCreatedResponse(saved, generatedKey.presentedKey());
     }
@@ -83,7 +95,7 @@ public class ApiKeyService {
     @Transactional(readOnly = true)
     public List<ApiKeyResponse> listForCurrentUser() {
         ApiUser owner = findCurrentUser();
-        return apiKeyRepository.findAllByOwner_UserIdOrderByCreatedAtDesc(owner.getUserId())
+        return findKeysForOwner(owner.getUserId())
                 .stream()
                 .map(ApiKeyService::toResponse)
                 .toList();
@@ -98,7 +110,7 @@ public class ApiKeyService {
     public List<ApiKeyResponse> listForUser(Long userId) {
         ApiUser owner = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + userId));
-        return apiKeyRepository.findAllByOwner_UserIdOrderByCreatedAtDesc(owner.getUserId())
+        return findKeysForOwner(owner.getUserId())
                 .stream()
                 .map(ApiKeyService::toResponse)
                 .toList();
@@ -196,8 +208,19 @@ public class ApiKeyService {
     }
 
     private ApiKey findKeyForOwner(Long apiKeyId, ApiUser owner) {
-        return apiKeyRepository.findByApiKeyIdAndOwner_UserId(apiKeyId, owner.getUserId())
+        ApiKey apiKey = apiKeyRepository.findById(apiKeyId)
                 .orElseThrow(() -> new ResourceNotFoundException("API key not found"));
+        if (!owner.getUserId().equals(apiKey.getOwner().getUserId())) {
+            throw new ResourceNotFoundException("API key not found");
+        }
+        return apiKey;
+    }
+
+    private List<ApiKey> findKeysForOwner(Long ownerId) {
+        return apiKeyRepository.findAllByOwnerIdOrderByCreatedAtDesc(ownerId)
+                .stream()
+                .filter(apiKey -> ownerId.equals(apiKey.getOwner().getUserId()))
+                .toList();
     }
 
     private static void validatePagination(int page, int size) {
@@ -260,12 +283,19 @@ public class ApiKeyService {
 
     private ApiUser findCurrentUser() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated()) {
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || !(authentication.getPrincipal() instanceof ApiUserPrincipal principal)
+                || principal.getUserId() == null
+                || authentication.getName() == null) {
             throw new ResourceNotFoundException("User not found");
         }
-        return userRepository.findByEmailIgnoreCase(
-                        authentication.getName().trim().toLowerCase(Locale.ROOT))
+        ApiUser user = userRepository.findById(principal.getUserId())
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        if (!user.getEmail().equalsIgnoreCase(authentication.getName())) {
+            throw new ResourceNotFoundException("User not found");
+        }
+        return user;
     }
 
     private static ApiKeyCreatedResponse toCreatedResponse(ApiKey apiKey, String presentedKey) {

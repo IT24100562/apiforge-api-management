@@ -1,6 +1,7 @@
 package com.apiforge.exception;
 
 import com.apiforge.dto.ApiErrorResponse;
+import com.apiforge.service.ApiKeyRateLimitStorageException;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,6 +56,15 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(status)
                 .header(HttpHeaders.RETRY_AFTER, Long.toString(exception.getRetryAfterSeconds()))
                 .body(body);
+    }
+
+    @ExceptionHandler(ApiKeyRateLimitStorageException.class)
+    public ResponseEntity<ApiErrorResponse> handleApiKeyRateLimitStorageFailure(
+            ApiKeyRateLimitStorageException exception) {
+        return error(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "Rate-limit enforcement is temporarily unavailable",
+                Map.of());
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

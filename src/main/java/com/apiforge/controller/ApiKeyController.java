@@ -5,8 +5,14 @@ import com.apiforge.dto.ApiKeyCreatedResponse;
 import com.apiforge.dto.ApiKeyResponse;
 import com.apiforge.dto.ApiKeyUsageResponse;
 import com.apiforge.dto.ApiKeyUsageSummaryResponse;
+import com.apiforge.dto.ApiKeyRateLimitResponse;
 import com.apiforge.service.ApiKeyService;
+import com.apiforge.service.ApiKeyRateLimitService;
 import jakarta.validation.Valid;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -27,9 +33,12 @@ import java.util.List;
 public class ApiKeyController {
 
     private final ApiKeyService apiKeyService;
+    private final ApiKeyRateLimitService rateLimitService;
 
-    public ApiKeyController(ApiKeyService apiKeyService) {
+    public ApiKeyController(
+            ApiKeyService apiKeyService, ApiKeyRateLimitService rateLimitService) {
         this.apiKeyService = apiKeyService;
+        this.rateLimitService = rateLimitService;
     }
 
     @PostMapping
@@ -68,5 +77,20 @@ public class ApiKeyController {
             @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to) {
         return apiKeyService.summarizeUsageForCurrentUser(apiKeyId, from, to);
+    }
+
+    @GetMapping("/{apiKeyId}/quota")
+    @Operation(
+            summary = "Read an API key's current quota",
+            description = "Returns the authenticated Developer's current policy and fixed-window quota.",
+            security = @SecurityRequirement(name = "bearerAuth"))
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Current quota"),
+            @ApiResponse(responseCode = "403", description = "A Developer JWT is required"),
+            @ApiResponse(responseCode = "404", description = "API key not found for the current user"),
+            @ApiResponse(responseCode = "503", description = "Rate-limit storage is unavailable")
+    })
+    public ApiKeyRateLimitResponse getQuota(@PathVariable Long apiKeyId) {
+        return rateLimitService.getQuotaForCurrentDeveloper(apiKeyId);
     }
 }

@@ -2,6 +2,7 @@ package com.apiforge.service;
 
 import com.apiforge.entity.ApiUser;
 import com.apiforge.repository.ApiUserRepository;
+import com.apiforge.security.ApiUserPrincipal;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -25,12 +26,13 @@ public class ApiUserDetailsService implements UserDetailsService {
         ApiUser user = userRepository.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new UsernameNotFoundException("Invalid email or password"));
 
-        return User.withUsername(user.getEmail())
+        UserDetails userDetails = User.withUsername(user.getEmail())
                 .password(user.getPasswordHash())
                 .disabled(!user.isEnabled())
                 .authorities(user.getRoles().stream()
                         .map(role -> new SimpleGrantedAuthority("ROLE_" + role.getName()))
                         .toList())
                 .build();
+        return new ApiUserPrincipal(user.getUserId(), userDetails);
     }
 }

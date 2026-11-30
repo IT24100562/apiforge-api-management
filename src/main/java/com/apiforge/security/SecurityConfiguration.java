@@ -2,6 +2,7 @@ package com.apiforge.security;
 
 import com.apiforge.dto.ApiErrorResponse;
 import com.apiforge.service.ApiKeyService;
+import com.apiforge.service.ApiKeyRateLimitService;
 import com.apiforge.service.ApiRequestLogService;
 import com.apiforge.service.ApiUserDetailsService;
 import com.apiforge.service.JwtService;
@@ -66,6 +67,21 @@ public class SecurityConfiguration {
     }
 
     @Bean
+    public ApiKeyRateLimitFilter apiKeyRateLimitFilter(
+            ApiKeyRateLimitService rateLimitService, ObjectMapper objectMapper) {
+        return new ApiKeyRateLimitFilter(rateLimitService, objectMapper);
+    }
+
+    @Bean
+    public FilterRegistrationBean<ApiKeyRateLimitFilter> apiKeyRateLimitFilterRegistration(
+            ApiKeyRateLimitFilter filter) {
+        FilterRegistrationBean<ApiKeyRateLimitFilter> registration =
+                new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
     public ApiRequestLoggingFilter apiRequestLoggingFilter(
             ApiRequestLogService requestLogService, ApiKeyService apiKeyService) {
         return new ApiRequestLoggingFilter(requestLogService, apiKeyService);
@@ -103,6 +119,7 @@ public class SecurityConfiguration {
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             ApiKeyAuthenticationFilter apiKeyAuthenticationFilter,
+            ApiKeyRateLimitFilter apiKeyRateLimitFilter,
             JwtAuthenticationFilter jwtAuthenticationFilter,
             ApiRequestLoggingFilter apiRequestLoggingFilter,
             @Qualifier("authenticationProvider") AuthenticationProvider authenticationProvider,
@@ -134,6 +151,8 @@ public class SecurityConfiguration {
                         .hasAnyRole("ADMIN", "DEVELOPER")
                         .requestMatchers(HttpMethod.GET, "/api/api-keys")
                         .hasAnyRole("ADMIN", "DEVELOPER")
+                        .requestMatchers(HttpMethod.GET, "/api/api-keys/*/quota")
+                        .hasRole("DEVELOPER")
                         .requestMatchers(HttpMethod.DELETE, "/api/api-keys/**")
                         .hasAnyRole("ADMIN", "DEVELOPER")
                         .requestMatchers("/api/users/**", "/api/roles/**").hasRole("ADMIN")
@@ -152,6 +171,7 @@ public class SecurityConfiguration {
                         .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                         .addFilterBefore(apiRequestLoggingFilter, JwtAuthenticationFilter.class)
                         .addFilterAfter(apiKeyAuthenticationFilter, ApiRequestLoggingFilter.class)
+                        .addFilterAfter(apiKeyRateLimitFilter, ApiKeyAuthenticationFilter.class)
                         .build();
     }
 
