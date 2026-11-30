@@ -18,13 +18,16 @@ public interface ApiKeyRateLimitPolicyRepository
     @Query("select p from ApiKeyRateLimitPolicy p where p.apiKey.apiKeyId = :apiKeyId")
     Optional<ApiKeyRateLimitPolicy> findByApiKeyIdForUpdate(@Param("apiKeyId") Long apiKeyId);
 
+    @Query("select p from ApiKeyRateLimitPolicy p where p.apiKey.apiKeyId = :apiKeyId")
+    Optional<ApiKeyRateLimitPolicy> findByApiKeyId(@Param("apiKeyId") Long apiKeyId);
+
     @Modifying
     @Transactional
     @Query(value = """
             INSERT IGNORE INTO api_key_rate_limit_policies
-                (api_key_id, enabled, request_limit, window_seconds, requests_used,
+                (api_key_id, enabled, request_limit, window_seconds, policy_version, requests_used,
                  window_start, updated_at)
-            SELECT k.api_key_id, TRUE, :requestLimit, :windowSeconds, 0,
+            SELECT k.api_key_id, TRUE, :requestLimit, :windowSeconds, 0, 0,
                    CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6)
             FROM api_keys k
             LEFT JOIN api_key_rate_limit_policies p ON p.api_key_id = k.api_key_id

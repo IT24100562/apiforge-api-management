@@ -45,6 +45,10 @@ public class ApiKeyRateLimitPolicy {
     @Column(name = "window_seconds", nullable = false)
     private int windowSeconds;
 
+    @Column(name = "policy_version", nullable = false,
+            columnDefinition = "BIGINT NOT NULL DEFAULT 0")
+    private long policyVersion;
+
     @Column(name = "requests_used", nullable = false)
     private long requestsUsed;
 
@@ -107,6 +111,10 @@ public class ApiKeyRateLimitPolicy {
         return windowSeconds;
     }
 
+    public long getPolicyVersion() {
+        return policyVersion;
+    }
+
     public long getRequestsUsed() {
         return requestsUsed;
     }
@@ -123,6 +131,7 @@ public class ApiKeyRateLimitPolicy {
         this.enabled = enabled;
         this.requestLimit = requestLimit;
         this.windowSeconds = windowSeconds;
+        policyVersion++;
         resetWindow(now);
         updatedAt = now;
     }
@@ -134,8 +143,4 @@ public class ApiKeyRateLimitPolicy {
         updatedAt = now;
     }
 
-    public void incrementRequestsUsed(Instant now) {
-        requestsUsed++;
-        updatedAt = now;
-    }
 }

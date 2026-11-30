@@ -6,17 +6,32 @@ and centralized API error responses.
 
 ## Start locally
 
-Requirements: Java 21, Maven Wrapper, and a reachable MySQL instance with the
-database configured by the existing `spring.datasource.*` properties in
+Requirements: Java 21, Maven Wrapper, a reachable MySQL instance, and Redis 7.
+MySQL is configured by the existing `spring.datasource.*` properties in
 `src/main/resources/application.properties`.
+
+Start Redis locally with Docker if it is not already running:
+
+```powershell
+docker run --name apiforge-redis -p 6379:6379 -d redis:7-alpine
+docker exec apiforge-redis redis-cli ping
+```
+
+The ping command should return `PONG`. If the container already exists, start it
+with `docker start apiforge-redis` instead of creating another container.
+Spring Boot connects to `localhost:6379` by default. Override the host, port,
+optional username/password, and connection/read timeouts with
+`APIFORGE_REDIS_HOST`, `APIFORGE_REDIS_PORT`, `APIFORGE_REDIS_USERNAME`,
+`APIFORGE_REDIS_PASSWORD`, `APIFORGE_REDIS_CONNECT_TIMEOUT`, and
+`APIFORGE_REDIS_TIMEOUT`.
 
 Set the database username and password in the current PowerShell session before
 starting the application. Replace the placeholders locally; do not commit real
 credentials:
 
 ```powershell
-$env:DB_USERNAME = "<your-MySQL-username>"
-$env:DB_PASSWORD = "<your-MySQL-password>"
+$env:APIFORGE_DB_USERNAME = "<your-MySQL-username>"
+$env:APIFORGE_DB_PASSWORD = "<your-MySQL-password>"
 ```
 
 Both variables are required. The application will fail during startup if either
@@ -151,8 +166,13 @@ store key secrets, headers, request bodies, query strings, or client IPs.
 
 Each API key has a persistent rate-limit policy. New keys default to **60
 requests per 60 seconds**. Existing keys are backfilled at application startup.
-An unavailable policy or rate-limit storage failure does not allow the API
-request through; the request receives HTTP `503` until enforcement is available.
+An unavailable policy or Redis rate-limit storage failure does not allow the
+API request through; the request receives HTTP `503` until enforcement is
+available.
+Pooled MySQL connections use a three-second InnoDB lock-wait timeout, which
+also bounds other InnoDB lock waits on those connections. A timeout while
+consuming quota or updating a policy returns HTTP `503` using the standard API
+error body; unrelated database errors retain their existing handling.
 
 API-key-authenticated requests to `GET /api/apis` and `GET /api/apis/{apiId}`
 use a fixed UTC window. The window starts at the UTC epoch-aligned boundary
@@ -187,15 +207,27 @@ exceeded, the API returns `429 Too Many Requests`, the standard API error
 body, `Retry-After` in seconds, and the same rate-limit headers (remaining is
 zero). Rate-limited calls remain visible in API-key usage history with status
 429; JWT-only calls do not consume API-key quota.
+The `updatedAt` field in policy and quota responses records the most recent
+policy modification; Redis counter activity does not update it.
 
-Counters are stored in MySQL and updated in a transaction under a lock on the
-individual key's policy row. This prevents concurrent requests using the
-same key from exceeding the limit while allowing different keys to proceed
-independently, and counters survive application restarts and are shared by
-instances using the same database. The row lock and database write add work
-to every enabled API-key request. Fixed windows can allow a burst around a
-window boundary; these limits apply to APIForge's catalog endpoints, not to
-external API execution, since APIForge is not an executing gateway or proxy.
+MySQL remains the source of truth for each policy, including its enabled state,
+request limit, and window length. Redis stores counters under a versioned,
+non-secret key namespace; raw API key credentials are never sent to Redis or
+included in rate-limit logs. A Redis Lua script uses Redis server time and
+performs the fixed-window check and admitted-request increment atomically, so
+concurrent backend instances share counters without exceeding the configured
+limit. Redis expires each counter at the end of its window. Policy updates
+advance the MySQL policy version, starting a fresh Redis counter without
+requiring a cross-database transaction. Counter state is shared by all backend
+instances connected to the same Redis deployment.
+
+If Redis is unavailable or returns invalid counter state, enabled policies
+fail closed with HTTP `503`; there is no fallback to local or MySQL counters.
+Disabled policies bypass Redis and continue admitting valid API-key catalog
+requests without quota headers. JWT-only requests do not use API-key policies.
+Fixed windows can allow a burst around a window boundary; these limits apply
+to APIForge's catalog endpoints, not to external API execution, since APIForge
+is not an executing gateway or proxy.
 
 The API catalog accepts `page` (default `0`), `size` (default `10`), and
 `sort` (default `createdAt,desc`), plus optional `search`, `httpMethod`, and

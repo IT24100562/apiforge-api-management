@@ -22,8 +22,6 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
-import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -64,8 +62,7 @@ public class ApiKeyRateLimitFilter extends OncePerRequestFilter {
                  | DataAccessException
                  | TransactionException
                  | PersistenceException exception) {
-            logger.warn("API key rate-limit storage failed for key id {}: {}",
-                    apiKeyAuthentication.getApiKeyId(),
+            logger.warn("API key rate-limit storage failed: {}",
                     exception.getClass().getSimpleName());
             writeError(
                     response,
@@ -75,7 +72,7 @@ public class ApiKeyRateLimitFilter extends OncePerRequestFilter {
         }
 
         if (decision.enabled()) {
-            long resetAfterSeconds = secondsUntilReset(decision.quota().windowEnd());
+            long resetAfterSeconds = decision.quota().resetAfterSeconds();
             writeRateLimitHeaders(response, decision.quota(), resetAfterSeconds);
             if (!decision.allowed()) {
                 response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(resetAfterSeconds));
@@ -106,15 +103,6 @@ public class ApiKeyRateLimitFilter extends OncePerRequestFilter {
         response.setHeader("RateLimit-Limit", Integer.toString(quota.requestLimit()));
         response.setHeader("RateLimit-Remaining", Long.toString(quota.remainingRequests()));
         response.setHeader("RateLimit-Reset", Long.toString(resetAfterSeconds));
-    }
-
-    private long secondsUntilReset(Instant windowEnd) {
-        Duration remaining = Duration.between(Instant.now(), windowEnd);
-        if (remaining.isNegative() || remaining.isZero()) {
-            return 1;
-        }
-        long seconds = remaining.getSeconds();
-        return Math.max(1, remaining.getNano() == 0 ? seconds : seconds + 1);
     }
 
     private void writeError(
