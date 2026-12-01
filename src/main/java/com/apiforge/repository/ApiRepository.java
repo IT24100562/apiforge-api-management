@@ -3,13 +3,21 @@ package com.apiforge.repository;
 import com.apiforge.entity.Api;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import jakarta.persistence.LockModeType;
+import java.util.Optional;
+
 public interface ApiRepository extends JpaRepository<Api, Long> {
 
     long countByStatusIgnoreCase(String status);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select api from Api api where api.apiId = :apiId")
+    Optional<Api> findByIdForUpdate(@Param("apiId") Long apiId);
 
     @Query("""
             select api from Api api

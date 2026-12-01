@@ -19,7 +19,10 @@ public class OpenApiConfiguration {
                 .info(new Info()
                         .title("APIForge Backend API")
                         .version("1.0.0")
-                        .description("API registry, user and role management, API-key quotas, request logs, and dashboard."))
+                        .description("API registry with lifecycle management (DRAFT → PUBLISHED → DEPRECATED → RETIRED), "
+                                + "user and role management, API-key quotas, request logs, and dashboard. "
+                                + "Lifecycle changes require an ADMIN JWT and advance one state at a time; "
+                                + "APIForge catalogs APIs but does not execute or proxy them."))
                 .components(new Components()
                         .addSecuritySchemes(bearerScheme, new SecurityScheme()
                                 .type(SecurityScheme.Type.HTTP)

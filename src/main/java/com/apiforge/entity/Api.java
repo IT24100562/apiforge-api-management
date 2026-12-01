@@ -31,6 +31,10 @@ public class Api {
     @Column(nullable = false, length = 20)
     private String status = "ACTIVE";
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "lifecycle_status", nullable = false, columnDefinition = "varchar(20) default 'DRAFT'")
+    private ApiLifecycleStatus lifecycleStatus = ApiLifecycleStatus.DRAFT;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -105,6 +109,14 @@ public class Api {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public ApiLifecycleStatus getLifecycleStatus() {
+        return lifecycleStatus;
+    }
+
+    public void setLifecycleStatus(ApiLifecycleStatus lifecycleStatus) {
+        this.lifecycleStatus = lifecycleStatus;
     }
 
     public LocalDateTime getCreatedAt() {

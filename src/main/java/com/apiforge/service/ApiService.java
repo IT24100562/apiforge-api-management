@@ -1,9 +1,12 @@
 package com.apiforge.service;
 
 import com.apiforge.dto.ApiCreateRequest;
+import com.apiforge.dto.ApiLifecycleUpdateRequest;
 import com.apiforge.dto.ApiResponse;
 import com.apiforge.dto.ApiUpdateRequest;
 import com.apiforge.entity.Api;
+import com.apiforge.entity.ApiLifecycleStatus;
+import com.apiforge.exception.ConflictException;
 import com.apiforge.exception.ResourceNotFoundException;
 import com.apiforge.repository.ApiRepository;
 import org.springframework.data.domain.Page;
@@ -55,6 +58,26 @@ public class ApiService {
         return toResponse(saved);
     }
 
+    public ApiResponse updateLifecycle(Long apiId, ApiLifecycleUpdateRequest request) {
+        Api api = apiRepository.findByIdForUpdate(apiId)
+                .orElseThrow(() -> new ResourceNotFoundException("API not found: " + apiId));
+        ApiLifecycleStatus previousStatus = api.getLifecycleStatus();
+        ApiLifecycleStatus newStatus = request.status();
+
+        if (!isValidLifecycleTransition(previousStatus, newStatus)) {
+            throw new ConflictException(
+                    "Lifecycle transition from " + previousStatus + " to " + newStatus + " is not allowed");
+        }
+
+        api.setLifecycleStatus(newStatus);
+        Api saved = apiRepository.save(api);
+        auditLogService.record(
+                "LIFECYCLE_" + previousStatus + "_TO_" + newStatus,
+                "API",
+                saved.getApiId());
+        return toResponse(saved);
+    }
+
     public void delete(Long apiId) {
         Api api = findEntityById(apiId);
         apiRepository.delete(api);
@@ -76,6 +99,16 @@ public class ApiService {
         api.setStatus(status == null ? "ACTIVE" : status.toUpperCase(Locale.ROOT));
     }
 
+    private boolean isValidLifecycleTransition(
+            ApiLifecycleStatus currentStatus, ApiLifecycleStatus requestedStatus) {
+        return switch (currentStatus) {
+            case DRAFT -> requestedStatus == ApiLifecycleStatus.PUBLISHED;
+            case PUBLISHED -> requestedStatus == ApiLifecycleStatus.DEPRECATED;
+            case DEPRECATED -> requestedStatus == ApiLifecycleStatus.RETIRED;
+            case RETIRED -> false;
+        };
+    }
+
     private static ApiResponse toResponse(Api api) {
         return new ApiResponse(
                 api.getApiId(),
@@ -85,6 +118,7 @@ public class ApiService {
                 api.getEndpoint(),
                 api.getHttpMethod(),
                 api.getStatus(),
+                api.getLifecycleStatus(),
                 api.getCreatedAt(),
                 api.getUpdatedAt());
     }

@@ -107,6 +107,7 @@ GET endpoints described below.
 | GET | `/api/apis/{apiId}` | ADMIN, DEVELOPER, API key | Read one API |
 | POST | `/api/apis` | ADMIN | Create an API; returns `201` and `Location` |
 | PUT | `/api/apis/{apiId}` | ADMIN | Replace API fields |
+| PATCH | `/api/apis/{apiId}/lifecycle` | ADMIN (JWT) | Advance one API lifecycle state |
 | DELETE | `/api/apis/{apiId}` | ADMIN | Delete an API; returns `204` |
 | POST | `/api/api-keys` | DEVELOPER (JWT) | Create a key for the authenticated developer; raw key shown once |
 | GET | `/api/api-keys` | ADMIN, DEVELOPER (JWT) | List the authenticated user's key metadata |
@@ -253,6 +254,34 @@ The response contains
 `content` with the existing API response objects, plus `totalElements`,
 `totalPages`, `size`, `number`, `first`, `last`, and `empty`.
 
+### API lifecycle management
+
+Every API has a separate `lifecycleStatus`, initially `DRAFT`. This is distinct
+from the existing catalog `status` field (currently `ACTIVE`). The only allowed
+transitions are `DRAFT` → `PUBLISHED` → `DEPRECATED` → `RETIRED`, one step per
+request. Skipping a state, moving backward, repeating the current state, and
+changing a `RETIRED` API are rejected with HTTP `409`. Invalid or missing
+status values return HTTP `400`.
+
+Only an authenticated ADMIN using a JWT can advance the lifecycle. API keys and
+DEVELOPER accounts cannot use this endpoint. Create and ordinary update
+requests do not accept lifecycle changes; use:
+
+```http
+PATCH /api/apis/{apiId}/lifecycle
+Authorization: Bearer <adminAccessToken>
+Content-Type: application/json
+
+{
+  "status": "PUBLISHED"
+}
+```
+
+The `200` response is the updated API object and includes its `lifecycleStatus`.
+Each successful transition is recorded in the existing audit log as an `API`
+event with action `LIFECYCLE_<previous>_TO_<new>`, the API ID, authenticated
+Admin actor, and timestamp. Invalid transitions are not audited.
+
 The user list accepts `page` (default `0`), `size` (default `10`), and `sort`
 (default `createdAt,desc`). Sort values use `field,asc` or `field,desc`;
 sortable fields are `id` (alias for `userId`), `userId`, `fullName`, `email`,
@@ -359,6 +388,8 @@ require a token.
 
 The existing `apis` table is retained. Hibernate schema updates add:
 
+- `lifecycle_status` to `apis`, non-null with database default `DRAFT`; existing
+  rows are initialized to `DRAFT` when Hibernate adds the column.
 - `app_users`: account name, unique email, BCrypt password hash, enabled state,
   and timestamps.
 - `roles`: unique role names.
