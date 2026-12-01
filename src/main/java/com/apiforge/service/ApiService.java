@@ -9,6 +9,7 @@ import com.apiforge.entity.ApiLifecycleStatus;
 import com.apiforge.exception.ConflictException;
 import com.apiforge.exception.ResourceNotFoundException;
 import com.apiforge.repository.ApiRepository;
+import com.apiforge.repository.ApiVersionRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -21,10 +22,15 @@ import java.util.Locale;
 public class ApiService {
 
     private final ApiRepository apiRepository;
+    private final ApiVersionRepository apiVersionRepository;
     private final AuditLogService auditLogService;
 
-    public ApiService(ApiRepository apiRepository, AuditLogService auditLogService) {
+    public ApiService(
+            ApiRepository apiRepository,
+            ApiVersionRepository apiVersionRepository,
+            AuditLogService auditLogService) {
         this.apiRepository = apiRepository;
+        this.apiVersionRepository = apiVersionRepository;
         this.auditLogService = auditLogService;
     }
 
@@ -79,7 +85,11 @@ public class ApiService {
     }
 
     public void delete(Long apiId) {
-        Api api = findEntityById(apiId);
+        Api api = apiRepository.findByIdForUpdate(apiId)
+                .orElseThrow(() -> new ResourceNotFoundException("API not found: " + apiId));
+        if (apiVersionRepository.existsByApi_ApiId(apiId)) {
+            throw new ConflictException("API cannot be deleted while versions exist");
+        }
         apiRepository.delete(api);
         auditLogService.record("DELETE", "API", apiId);
     }

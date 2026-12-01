@@ -3,6 +3,8 @@ package com.apiforge.entity;
 
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(name = "apis")
@@ -34,6 +36,9 @@ public class Api {
     @Enumerated(EnumType.STRING)
     @Column(name = "lifecycle_status", nullable = false, columnDefinition = "varchar(20) default 'DRAFT'")
     private ApiLifecycleStatus lifecycleStatus = ApiLifecycleStatus.DRAFT;
+
+    @OneToMany(mappedBy = "api", fetch = FetchType.LAZY)
+    private List<ApiVersion> versions = new ArrayList<>();
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
@@ -117,6 +122,10 @@ public class Api {
 
     public void setLifecycleStatus(ApiLifecycleStatus lifecycleStatus) {
         this.lifecycleStatus = lifecycleStatus;
+    }
+
+    public List<ApiVersion> getVersions() {
+        return versions;
     }
 
     public LocalDateTime getCreatedAt() {

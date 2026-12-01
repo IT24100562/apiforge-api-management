@@ -158,6 +158,11 @@ public class SecurityConfiguration {
                         .requestMatchers("/api/users/**", "/api/roles/**").hasRole("ADMIN")
                         .requestMatchers("/api/logs/**", "/api/dashboard/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/apis/*/lifecycle").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/apis/*/versions", "/api/apis/*/versions/*")
+                        .hasAnyRole("ADMIN", "DEVELOPER")
+                        .requestMatchers(HttpMethod.POST, "/api/apis/*/versions")
+                        .hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/apis", "/api/apis/**")
                         .hasAnyRole("ADMIN", "DEVELOPER")
                         .requestMatchers(HttpMethod.POST, "/api/apis", "/api/apis/**")

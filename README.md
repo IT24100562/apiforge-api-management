@@ -109,6 +109,9 @@ GET endpoints described below.
 | PUT | `/api/apis/{apiId}` | ADMIN | Replace API fields |
 | PATCH | `/api/apis/{apiId}/lifecycle` | ADMIN (JWT) | Advance one API lifecycle state |
 | DELETE | `/api/apis/{apiId}` | ADMIN | Delete an API; returns `204` |
+| POST | `/api/apis/{apiId}/versions` | ADMIN (JWT) | Create an immutable API version |
+| GET | `/api/apis/{apiId}/versions` | ADMIN, DEVELOPER (JWT) | Page through an API's versions |
+| GET | `/api/apis/{apiId}/versions/{versionId}` | ADMIN, DEVELOPER (JWT) | Read one version belonging to the API |
 | POST | `/api/api-keys` | DEVELOPER (JWT) | Create a key for the authenticated developer; raw key shown once |
 | GET | `/api/api-keys` | ADMIN, DEVELOPER (JWT) | List the authenticated user's key metadata |
 | DELETE | `/api/api-keys/{apiKeyId}` | ADMIN, DEVELOPER (JWT) | Revoke the authenticated user's key |
@@ -282,6 +285,39 @@ Each successful transition is recorded in the existing audit log as an `API`
 event with action `LIFECYCLE_<previous>_TO_<new>`, the API ID, authenticated
 Admin actor, and timestamp. Invalid transitions are not audited.
 
+### API version management
+
+Versions are immutable snapshots belonging to one API. An Admin can create a
+version; Admins and Developers using JWTs can read version records. API-key
+authentication is not accepted on version endpoints. Version creation copies
+any omitted snapshot values (`name`, `description`, `baseUrl`, `endpoint`, and
+`httpMethod`) from the parent API without changing the parent API or its
+lifecycle state. `releaseNotes` is optional.
+
+Create a version with `POST /api/apis/{apiId}/versions`:
+
+```json
+{
+  "version": "1.2.0",
+  "releaseNotes": "Adds item search",
+  "endpoint": "/v2/items"
+}
+```
+
+The endpoint returns `201` with the created snapshot and a `Location` header.
+Version labels must be unique within the parent API; duplicates return `409`.
+Creating a version for a `RETIRED` API also returns `409`. Versions can be
+listed with `GET /api/apis/{apiId}/versions?page=0&size=10`; results are ordered
+newest first. `GET /api/apis/{apiId}/versions/{versionId}` returns a version
+only when it belongs to that API. Missing APIs or versions, including a version
+requested under the wrong API, return `404`.
+
+There are no version update or delete endpoints. An API with version history
+cannot be deleted; `DELETE /api/apis/{apiId}` returns `409` to preserve its
+versions. Successful creation is audited as `CREATE_VERSION` / `API_VERSION`;
+the audit entity ID is `apiId:versionId:version`, along with the authenticated
+actor and timestamp.
+
 The user list accepts `page` (default `0`), `size` (default `10`), and `sort`
 (default `createdAt,desc`). Sort values use `field,asc` or `field,desc`;
 sortable fields are `id` (alias for `userId`), `userId`, `fullName`, `email`,
@@ -390,6 +426,8 @@ The existing `apis` table is retained. Hibernate schema updates add:
 
 - `lifecycle_status` to `apis`, non-null with database default `DRAFT`; existing
   rows are initialized to `DRAFT` when Hibernate adds the column.
+- `api_versions`: immutable version snapshots, a required API foreign key, and
+  unique `(api_id, version)` labels.
 - `app_users`: account name, unique email, BCrypt password hash, enabled state,
   and timestamps.
 - `roles`: unique role names.
