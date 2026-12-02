@@ -1,16 +1,21 @@
 package com.apiforge.service;
 
+import com.apiforge.dto.ApiPlanSummaryResponse;
 import com.apiforge.dto.ApiSubscriptionPageResponse;
-import com.apiforge.dto.ApiSubscriptionResponse;
+import com.apiforge.dto.ApiSubscriptionPlanAssignmentRequest;
 import com.apiforge.dto.ApiSubscriptionReviewRequest;
+import com.apiforge.dto.ApiSubscriptionResponse;
 import com.apiforge.entity.Api;
 import com.apiforge.entity.ApiLifecycleStatus;
+import com.apiforge.entity.ApiPlan;
+import com.apiforge.entity.ApiPlanCode;
 import com.apiforge.entity.ApiSubscription;
 import com.apiforge.entity.ApiSubscriptionStatus;
 import com.apiforge.entity.ApiUser;
 import com.apiforge.exception.ConflictException;
 import com.apiforge.exception.InvalidRequestException;
 import com.apiforge.exception.ResourceNotFoundException;
+import com.apiforge.repository.ApiPlanRepository;
 import com.apiforge.repository.ApiRepository;
 import com.apiforge.repository.ApiSubscriptionRepository;
 import com.apiforge.repository.ApiUserRepository;
@@ -35,16 +40,19 @@ public class ApiSubscriptionService {
 
     private final ApiSubscriptionRepository subscriptionRepository;
     private final ApiRepository apiRepository;
+    private final ApiPlanRepository planRepository;
     private final ApiUserRepository userRepository;
     private final AuditLogService auditLogService;
 
     public ApiSubscriptionService(
             ApiSubscriptionRepository subscriptionRepository,
             ApiRepository apiRepository,
+            ApiPlanRepository planRepository,
             ApiUserRepository userRepository,
             AuditLogService auditLogService) {
         this.subscriptionRepository = subscriptionRepository;
         this.apiRepository = apiRepository;
+        this.planRepository = planRepository;
         this.userRepository = userRepository;
         this.auditLogService = auditLogService;
     }
@@ -128,7 +136,19 @@ public class ApiSubscriptionService {
         String rejectionReason = normalizeRejectionReason(request);
         ApiSubscriptionStatus newStatus =
                 ApiSubscriptionStatus.valueOf(request.status().name());
+        ApiPlan freePlan = newStatus == ApiSubscriptionStatus.APPROVED
+                ? findActiveFreePlanForUpdate()
+                : null;
+        if (freePlan != null) {
+            subscription.assignPlan(freePlan);
+        }
         subscription.review(newStatus, reviewer, LocalDateTime.now(), rejectionReason);
+        if (freePlan != null) {
+            auditLogService.record(
+                    "ASSIGN_PLAN",
+                    "API_SUBSCRIPTION_PLAN",
+                    subscriptionId + ":null->" + freePlan.getId());
+        }
         auditLogService.record(
                 newStatus == ApiSubscriptionStatus.APPROVED
                         ? "APPROVE_SUBSCRIPTION"
@@ -136,6 +156,47 @@ public class ApiSubscriptionService {
                 SUBSCRIPTION_ENTITY,
                 subscriptionId);
         return toResponse(subscription);
+    }
+
+    public ApiSubscriptionResponse assignPlan(
+            Long subscriptionId, ApiSubscriptionPlanAssignmentRequest request) {
+        findCurrentUserWithRole(ADMIN_ROLE);
+        ApiSubscription subscription = subscriptionRepository.findByIdForUpdate(subscriptionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Subscription not found"));
+        if (subscription.getStatus() != ApiSubscriptionStatus.APPROVED) {
+            throw new ConflictException("Only approved subscriptions can be assigned a plan");
+        }
+
+        ApiPlan plan = planRepository.findByIdForUpdate(request.planId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "API plan not found: " + request.planId()));
+        if (!plan.isActive()) {
+            throw new ConflictException("Inactive API plans cannot be assigned");
+        }
+
+        ApiPlan previousPlan = subscription.getPlan();
+        if (previousPlan != null && previousPlan.getId().equals(plan.getId())) {
+            return toResponse(subscription);
+        }
+
+        subscription.assignPlan(plan);
+        String previousPlanId = previousPlan == null ? "null" : previousPlan.getId().toString();
+        auditLogService.record(
+                previousPlan == null ? "ASSIGN_PLAN" : "CHANGE_PLAN",
+                "API_SUBSCRIPTION_PLAN",
+                subscriptionId + ":" + previousPlanId + "->" + plan.getId());
+        return toResponse(subscription);
+    }
+
+    private ApiPlan findActiveFreePlanForUpdate() {
+        ApiPlan freePlan = planRepository.findByCodeForUpdate(ApiPlanCode.FREE)
+                .orElseThrow(() -> new ConflictException(
+                        "An active FREE API plan is required to approve subscriptions"));
+        if (!freePlan.isActive()) {
+            throw new ConflictException(
+                    "An active FREE API plan is required to approve subscriptions");
+        }
+        return freePlan;
     }
 
     private static String normalizeRejectionReason(ApiSubscriptionReviewRequest request) {
@@ -198,6 +259,18 @@ public class ApiSubscriptionService {
                 subscription.getReviewedBy() == null
                         ? null
                         : subscription.getReviewedBy().getUserId(),
-                subscription.getRejectionReason());
+                subscription.getRejectionReason(),
+                toPlanSummary(subscription.getPlan()));
+    }
+
+    private static ApiPlanSummaryResponse toPlanSummary(ApiPlan plan) {
+        return plan == null
+                ? null
+                : new ApiPlanSummaryResponse(
+                        plan.getId(),
+                        plan.getCode(),
+                        plan.getName(),
+                        plan.getDailyRequestLimit(),
+                        plan.isActive());
     }
 }

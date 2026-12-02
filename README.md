@@ -102,7 +102,7 @@ GET endpoints described below.
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
-| GET | `/api/health` | Public | Health response |
+| GET | `/api/health` | Public | Health/readiness response (`503` while startup initialization is incomplete) |
 | POST | `/api/auth/login` | Public | Issue a JWT |
 | GET | `/api/apis?page=0&size=10&sort=createdAt,desc` | ADMIN, DEVELOPER, API key | Page and sort the API catalog |
 | GET | `/api/apis/{apiId}` | ADMIN, DEVELOPER, API key | Read one API |
@@ -118,6 +118,7 @@ GET endpoints described below.
 | GET | `/api/subscriptions/{subscriptionId}` | ADMIN, DEVELOPER (JWT; own subscription only for Developer) | Read a subscription |
 | DELETE | `/api/subscriptions/{subscriptionId}` | DEVELOPER (JWT; own PENDING subscription) | Cancel a pending subscription; returns `204` |
 | PATCH | `/api/subscriptions/{subscriptionId}/review` | ADMIN (JWT) | Approve or reject a pending subscription |
+| PUT | `/api/subscriptions/{subscriptionId}/plan` | ADMIN (JWT) | Assign an active plan to an approved subscription |
 | POST | `/api/plans` | ADMIN (JWT) | Create an API plan; returns `201` |
 | GET | `/api/plans` | ADMIN (JWT) | List API plans |
 | GET | `/api/plans/{planId}` | ADMIN (JWT) | Read an API plan |
@@ -324,6 +325,34 @@ only `PENDING` subscriptions at
 rejecting and may contain at most 500 characters. A subscription cannot be
 reviewed or cancelled after it leaves `PENDING`. Successful requests,
 cancellations, approvals, and rejections are recorded in the audit log.
+
+Approving a pending subscription assigns the currently active `FREE` plan in
+the same transaction as the approval. If there is no active `FREE` plan, the
+approval returns `409` and the subscription remains pending. Existing approved
+subscriptions without a plan are backfilled to the active `FREE` plan during
+startup in locked batches; each assignment is audited as `SYSTEM`. Startup
+fails if eligible subscriptions exist but no active `FREE` plan is available.
+The public health endpoint returns `503` until startup runners, including this
+backfill, have completed, so readiness checks should prevent traffic from being
+routed to an instance before it reports `200`.
+
+Admins can assign or change a plan on an approved subscription with
+`PUT /api/subscriptions/{subscriptionId}/plan`:
+
+```json
+{
+  "planId": 2
+}
+```
+
+`planId` is required and positive. Unknown subscriptions or plans return
+`404`; non-approved subscriptions and inactive target plans return `409`.
+Repeating an assignment to the same active plan is idempotent and does not
+create a duplicate audit event. Plan assignment changes and automatic/backfill
+assignments are audited with the old and new plan IDs. Developers can see the
+safe plan summary on their own subscription responses but cannot assign plans.
+Deactivating a plan does not remove it from subscriptions already assigned to
+it; inactive plans cannot be newly assigned.
 Subscription history prevents deletion of its API. Retired APIs cannot receive
 new subscriptions; this does not automatically revoke existing approved
 subscriptions.
@@ -362,9 +391,10 @@ Activate or deactivate a plan using `PATCH /api/plans/{planId}/activation` with
 `{"active": true}` or `{"active": false}`. Plan creation, updates, and actual
 activation-state changes are written to the audit log. Plans cannot be deleted.
 
-This phase only manages plan records. Plans are not assigned to subscriptions,
-and daily plan quotas are not enforced by Redis or API-key requests yet. Existing
-per-key rate limits remain unchanged.
+Daily plan quotas are not enforced by Redis or API-key requests in this phase.
+Existing per-key rate limits and API-key catalog entitlement behavior remain
+unchanged. Plan assignment controls catalog subscription metadata only; APIForge
+does not execute or proxy upstream API requests.
 
 ### API version management
 
@@ -512,8 +542,9 @@ The existing `apis` table is retained. Hibernate schema updates add:
 - `api_versions`: immutable version snapshots, a required API foreign key, and
   unique `(api_id, version)` labels.
 - `api_subscriptions`: developer/API subscription requests and review state,
-  foreign keys to developer, API, and optional reviewer, unique
-  `(developer_id, api_id)`, and indexes for developer/date and status/date.
+  foreign keys to developer, API, optional reviewer, and optional plan, unique
+  `(developer_id, api_id)`, and indexes for developer/date, status/date, and
+  status/plan backfill lookup.
 - `api_plans`: unique supported plan code, plan details, daily request limit,
   active state, policy version, and timestamps.
 - `app_users`: account name, unique email, BCrypt password hash, enabled state,

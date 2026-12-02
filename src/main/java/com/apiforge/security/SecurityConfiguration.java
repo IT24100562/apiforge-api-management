@@ -158,6 +158,8 @@ public class SecurityConfiguration {
                         .requestMatchers("/api/users/**", "/api/roles/**").hasRole("ADMIN")
                         .requestMatchers("/api/logs/**", "/api/dashboard/**").hasRole("ADMIN")
                         .requestMatchers("/api/plans", "/api/plans/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/api/subscriptions/*/plan")
+                        .hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/subscriptions", "/api/subscriptions/**")
                         .hasAnyRole("ADMIN", "DEVELOPER")
                         .requestMatchers(HttpMethod.DELETE, "/api/subscriptions/**")

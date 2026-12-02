@@ -13,5 +13,6 @@ public record ApiSubscriptionResponse(
         LocalDateTime createdAt,
         LocalDateTime reviewedAt,
         Long reviewedById,
-        String rejectionReason) {
+        String rejectionReason,
+        ApiPlanSummaryResponse plan) {
 }

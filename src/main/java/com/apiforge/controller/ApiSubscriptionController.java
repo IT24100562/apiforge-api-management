@@ -2,6 +2,7 @@ package com.apiforge.controller;
 
 import com.apiforge.dto.ApiErrorResponse;
 import com.apiforge.dto.ApiSubscriptionPageResponse;
+import com.apiforge.dto.ApiSubscriptionPlanAssignmentRequest;
 import com.apiforge.dto.ApiSubscriptionResponse;
 import com.apiforge.dto.ApiSubscriptionReviewRequest;
 import com.apiforge.entity.ApiSubscriptionStatus;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -166,6 +168,38 @@ public class ApiSubscriptionController {
             @PathVariable Long subscriptionId,
             @Valid @RequestBody ApiSubscriptionReviewRequest request) {
         return subscriptionService.review(subscriptionId, request);
+    }
+
+    @PutMapping("/subscriptions/{subscriptionId}/plan")
+    @Operation(
+            summary = "Assign a plan to an API subscription",
+            description = "Admin JWT only. Assigns an active plan to an APPROVED subscription. "
+                    + "New approvals receive the active FREE plan automatically. The response includes "
+                    + "a safe plan summary; assigned plans remain attached if later deactivated.")
+    @ApiResponses({
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "200",
+                    description = "Plan assigned",
+                    content = @Content(schema = @Schema(implementation = ApiSubscriptionResponse.class))),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "400", description = "Missing or non-positive planId",
+                    content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "401", description = "JWT authentication required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "403", description = "ADMIN role required"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "404", description = "Subscription or plan not found",
+                    content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(
+                    responseCode = "409",
+                    description = "Subscription is not approved or plan is inactive",
+                    content = @Content(schema = @Schema(implementation = ApiErrorResponse.class)))
+    })
+    public ApiSubscriptionResponse assignPlan(
+            @PathVariable Long subscriptionId,
+            @Valid @RequestBody ApiSubscriptionPlanAssignmentRequest request) {
+        return subscriptionService.assignPlan(subscriptionId, request);
     }
 
     private static void validatePagination(int page, int size) {

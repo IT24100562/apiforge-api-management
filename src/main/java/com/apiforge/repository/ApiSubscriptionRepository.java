@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 
 public interface ApiSubscriptionRepository extends JpaRepository<ApiSubscription, Long> {
@@ -22,7 +23,7 @@ public interface ApiSubscriptionRepository extends JpaRepository<ApiSubscription
 
     boolean existsByApi_ApiId(Long apiId);
 
-    @EntityGraph(attributePaths = {"developer", "api", "reviewedBy"})
+    @EntityGraph(attributePaths = {"developer", "api", "reviewedBy", "plan"})
     @Query(
             value = """
                     select subscription from ApiSubscription subscription
@@ -39,11 +40,19 @@ public interface ApiSubscriptionRepository extends JpaRepository<ApiSubscription
             @Param("status") ApiSubscriptionStatus status,
             Pageable pageable);
 
-    @EntityGraph(attributePaths = {"developer", "api", "reviewedBy"})
+    @EntityGraph(attributePaths = {"developer", "api", "reviewedBy", "plan"})
     Optional<ApiSubscription> findWithRelationshipsBySubscriptionId(Long subscriptionId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select subscription from ApiSubscription subscription "
             + "where subscription.subscriptionId = :subscriptionId")
     Optional<ApiSubscription> findByIdForUpdate(@Param("subscriptionId") Long subscriptionId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select subscription from ApiSubscription subscription "
+            + "where subscription.status = :status and subscription.plan is null "
+            + "order by subscription.subscriptionId")
+    List<ApiSubscription> findApprovedWithoutPlanForUpdate(
+            @Param("status") ApiSubscriptionStatus status,
+            Pageable pageable);
 }

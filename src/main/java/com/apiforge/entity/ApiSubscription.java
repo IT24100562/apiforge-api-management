@@ -30,7 +30,10 @@ import java.time.LocalDateTime;
                         columnList = "developer_id, created_at"),
                 @Index(
                         name = "idx_api_subscriptions_status_created",
-                        columnList = "status, created_at")
+                        columnList = "status, created_at"),
+                @Index(
+                        name = "idx_api_subscriptions_status_plan",
+                        columnList = "status, plan_id")
         })
 public class ApiSubscription {
 
@@ -54,6 +57,12 @@ public class ApiSubscription {
             updatable = false,
             foreignKey = @ForeignKey(name = "fk_api_subscriptions_api"))
     private Api api;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "plan_id",
+            foreignKey = @ForeignKey(name = "fk_api_subscriptions_plan"))
+    private ApiPlan plan;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
@@ -91,6 +100,10 @@ public class ApiSubscription {
         status = ApiSubscriptionStatus.CANCELLED;
     }
 
+    public void assignPlan(ApiPlan plan) {
+        this.plan = plan;
+    }
+
     public void review(
             ApiSubscriptionStatus newStatus,
             ApiUser reviewer,
@@ -112,6 +125,10 @@ public class ApiSubscription {
 
     public Api getApi() {
         return api;
+    }
+
+    public ApiPlan getPlan() {
+        return plan;
     }
 
     public ApiSubscriptionStatus getStatus() {

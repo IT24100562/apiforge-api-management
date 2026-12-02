@@ -25,6 +25,14 @@ public class AuditLogService {
         String actorEmail = authentication != null && authentication.isAuthenticated()
                 ? authentication.getName()
                 : "SYSTEM";
+        record(actorEmail, action, entityType, entityId);
+    }
+
+    public void recordAsSystem(String action, String entityType, Object entityId) {
+        record("SYSTEM", action, entityType, entityId);
+    }
+
+    private void record(String actorEmail, String action, String entityType, Object entityId) {
         auditLogRepository.save(new AuditLog(
                 actorEmail,
                 action,
