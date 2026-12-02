@@ -118,6 +118,11 @@ GET endpoints described below.
 | GET | `/api/subscriptions/{subscriptionId}` | ADMIN, DEVELOPER (JWT; own subscription only for Developer) | Read a subscription |
 | DELETE | `/api/subscriptions/{subscriptionId}` | DEVELOPER (JWT; own PENDING subscription) | Cancel a pending subscription; returns `204` |
 | PATCH | `/api/subscriptions/{subscriptionId}/review` | ADMIN (JWT) | Approve or reject a pending subscription |
+| POST | `/api/plans` | ADMIN (JWT) | Create an API plan; returns `201` |
+| GET | `/api/plans` | ADMIN (JWT) | List API plans |
+| GET | `/api/plans/{planId}` | ADMIN (JWT) | Read an API plan |
+| PUT | `/api/plans/{planId}` | ADMIN (JWT) | Update plan details and daily request limit |
+| PATCH | `/api/plans/{planId}/activation` | ADMIN (JWT) | Activate or deactivate a plan |
 | POST | `/api/api-keys` | DEVELOPER (JWT) | Create a key for the authenticated developer; raw key shown once |
 | GET | `/api/api-keys` | ADMIN, DEVELOPER (JWT) | List the authenticated user's key metadata |
 | DELETE | `/api/api-keys/{apiKeyId}` | ADMIN, DEVELOPER (JWT) | Revoke the authenticated user's key |
@@ -328,6 +333,39 @@ keys see only APIs with an `APPROVED` subscription for their owner, and direct
 catalog reads require approval for that API. It does not authorize or execute
 requests against upstream APIs. APIForge is not an API gateway or proxy.
 
+### API plan management
+
+All plan endpoints require an Admin JWT. The supported immutable plan codes are
+`FREE`, `BASIC`, and `PREMIUM`; each code can be created once. Plans are not
+seeded automatically, and their daily request limits must be supplied by an
+Admin. A newly created plan is active by default.
+
+Create a plan with `POST /api/plans`:
+
+```json
+{
+  "code": "BASIC",
+  "name": "Basic",
+  "description": "Basic API plan",
+  "dailyRequestLimit": 1000
+}
+```
+
+The code is required and supported; the name is required and limited to 100
+characters; description is optional and limited to 500 characters; and
+`dailyRequestLimit` must be a positive integer. Duplicate codes return `409`.
+The code cannot be changed through `PUT /api/plans/{planId}`; updates require
+name, description, and daily request limit. The internal policy version is not
+accepted from clients and increments only when the daily limit changes.
+
+Activate or deactivate a plan using `PATCH /api/plans/{planId}/activation` with
+`{"active": true}` or `{"active": false}`. Plan creation, updates, and actual
+activation-state changes are written to the audit log. Plans cannot be deleted.
+
+This phase only manages plan records. Plans are not assigned to subscriptions,
+and daily plan quotas are not enforced by Redis or API-key requests yet. Existing
+per-key rate limits remain unchanged.
+
 ### API version management
 
 Versions are immutable snapshots belonging to one API. An Admin can create a
@@ -476,6 +514,8 @@ The existing `apis` table is retained. Hibernate schema updates add:
 - `api_subscriptions`: developer/API subscription requests and review state,
   foreign keys to developer, API, and optional reviewer, unique
   `(developer_id, api_id)`, and indexes for developer/date and status/date.
+- `api_plans`: unique supported plan code, plan details, daily request limit,
+  active state, policy version, and timestamps.
 - `app_users`: account name, unique email, BCrypt password hash, enabled state,
   and timestamps.
 - `roles`: unique role names.
