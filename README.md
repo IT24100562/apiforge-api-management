@@ -73,10 +73,11 @@ it on protected requests as `Authorization: Bearer <accessToken>`. Access is
 stateless; the account and its current roles are loaded for each authenticated
 request, so disabled accounts and changed roles take effect immediately.
 Developers may also use an API key in the `X-API-Key` header for read-only
-`GET /api/apis` and `GET /api/apis/{apiId}` requests.
+`GET /api/apis` and `GET /api/apis/{apiId}` requests. The key owner must have
+an `APPROVED` subscription for each API returned or read.
 
 - `ADMIN`: user and role management, logs, dashboard, and API registry.
-- `DEVELOPER`: read-only API catalog access.
+- `DEVELOPER`: request and manage own API subscriptions, and read the API catalog.
 - Accounts are provisioned by an administrator; public registration is not
   enabled.
 - The initial `ADMIN` and `DEVELOPER` roles are created at startup.
@@ -112,6 +113,11 @@ GET endpoints described below.
 | POST | `/api/apis/{apiId}/versions` | ADMIN (JWT) | Create an immutable API version |
 | GET | `/api/apis/{apiId}/versions` | ADMIN, DEVELOPER (JWT) | Page through an API's versions |
 | GET | `/api/apis/{apiId}/versions/{versionId}` | ADMIN, DEVELOPER (JWT) | Read one version belonging to the API |
+| POST | `/api/apis/{apiId}/subscriptions` | DEVELOPER (JWT) | Request a subscription; returns `201` |
+| GET | `/api/subscriptions?status=PENDING&page=0&size=20` | ADMIN, DEVELOPER (JWT) | Page through all subscriptions as Admin or own subscriptions as Developer |
+| GET | `/api/subscriptions/{subscriptionId}` | ADMIN, DEVELOPER (JWT; own subscription only for Developer) | Read a subscription |
+| DELETE | `/api/subscriptions/{subscriptionId}` | DEVELOPER (JWT; own PENDING subscription) | Cancel a pending subscription; returns `204` |
+| PATCH | `/api/subscriptions/{subscriptionId}/review` | ADMIN (JWT) | Approve or reject a pending subscription |
 | POST | `/api/api-keys` | DEVELOPER (JWT) | Create a key for the authenticated developer; raw key shown once |
 | GET | `/api/api-keys` | ADMIN, DEVELOPER (JWT) | List the authenticated user's key metadata |
 | DELETE | `/api/api-keys/{apiKeyId}` | ADMIN, DEVELOPER (JWT) | Revoke the authenticated user's key |
@@ -285,6 +291,43 @@ Each successful transition is recorded in the existing audit log as an `API`
 event with action `LIFECYCLE_<previous>_TO_<new>`, the API ID, authenticated
 Admin actor, and timestamp. Invalid transitions are not audited.
 
+### API subscription management
+
+Developers with a JWT can request a subscription with
+`POST /api/apis/{apiId}/subscriptions`. The developer is derived from the
+authenticated account; no developer ID is accepted from the request. New
+subscriptions start as `PENDING`. Missing APIs return `404`; retired APIs and
+duplicate developer/API subscriptions return `409`. A unique database
+constraint permits at most one subscription record for each developer/API pair,
+including after rejection or cancellation.
+
+Developers can list and view only their own records. Admins can list and view
+all records. Lists accept an optional `status` and use `page`/`size` pagination
+(page is non-negative; size is 1–100), ordered newest first. Developers can
+cancel only their own `PENDING` subscriptions. Admins can approve or reject
+only `PENDING` subscriptions at
+`PATCH /api/subscriptions/{subscriptionId}/review`, using a JSON body such as:
+
+```json
+{
+  "status": "REJECTED",
+  "rejectionReason": "Please provide a more specific use case."
+}
+```
+
+`status` must be `APPROVED` or `REJECTED`; a rejection reason is required when
+rejecting and may contain at most 500 characters. A subscription cannot be
+reviewed or cancelled after it leaves `PENDING`. Successful requests,
+cancellations, approvals, and rejections are recorded in the audit log.
+Subscription history prevents deletion of its API. Retired APIs cannot receive
+new subscriptions; this does not automatically revoke existing approved
+subscriptions.
+
+API-key entitlement enforcement applies only to APIForge catalog access: API
+keys see only APIs with an `APPROVED` subscription for their owner, and direct
+catalog reads require approval for that API. It does not authorize or execute
+requests against upstream APIs. APIForge is not an API gateway or proxy.
+
 ### API version management
 
 Versions are immutable snapshots belonging to one API. An Admin can create a
@@ -417,8 +460,10 @@ requires you to authorize with the access token returned by the login call.
 - Swagger UI: `http://localhost:8080/swagger-ui.html`
 - OpenAPI JSON: `http://localhost:8080/v3/api-docs`
 
-The documentation describes bearer authentication. Health and login do not
-require a token.
+Subscription-management endpoints require bearer authentication. API catalog
+reads document bearer or API-key authentication; API keys are limited to
+catalog entries for which their owner has an approved subscription. Health and
+login do not require a token.
 
 ## Database tables
 
@@ -428,6 +473,9 @@ The existing `apis` table is retained. Hibernate schema updates add:
   rows are initialized to `DRAFT` when Hibernate adds the column.
 - `api_versions`: immutable version snapshots, a required API foreign key, and
   unique `(api_id, version)` labels.
+- `api_subscriptions`: developer/API subscription requests and review state,
+  foreign keys to developer, API, and optional reviewer, unique
+  `(developer_id, api_id)`, and indexes for developer/date and status/date.
 - `app_users`: account name, unique email, BCrypt password hash, enabled state,
   and timestamps.
 - `roles`: unique role names.

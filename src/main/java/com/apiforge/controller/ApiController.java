@@ -56,6 +56,10 @@ public class ApiController {
     }
 
     @GetMapping
+    @Operation(
+            summary = "List API catalog entries",
+            description = "JWT users retain catalog access. API keys receive only catalog entries for "
+                    + "which their owner has an APPROVED subscription.")
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "200",
@@ -145,6 +149,10 @@ public class ApiController {
     }
 
     @GetMapping("/{apiId}")
+    @Operation(
+            summary = "Read an API catalog entry",
+            description = "JWT users retain catalog access. API keys require an APPROVED subscription "
+                    + "for the requested API.")
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "200",

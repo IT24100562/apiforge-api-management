@@ -20,8 +20,12 @@ public class OpenApiConfiguration {
                         .title("APIForge Backend API")
                         .version("1.0.0")
                         .description("API registry with lifecycle management (DRAFT → PUBLISHED → DEPRECATED → RETIRED) "
-                                + "and immutable API versions, user and role management, API-key quotas, request logs, and dashboard. "
+                                + "and immutable API versions, developer API subscriptions, user and role management, "
+                                + "API-key quotas, request logs, and dashboard. "
+                                + "Subscription requests are reviewed by admins; API keys can read only catalog entries "
+                                + "with an APPROVED subscription for their owner. "
                                 + "Lifecycle changes require an ADMIN JWT and advance one state at a time; "
+                                + "subscription enforcement applies only to APIForge catalog access, not upstream execution. "
                                 + "APIForge catalogs APIs but does not execute or proxy them."))
                 .components(new Components()
                         .addSecuritySchemes(bearerScheme, new SecurityScheme()

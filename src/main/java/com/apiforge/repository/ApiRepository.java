@@ -1,6 +1,7 @@
 package com.apiforge.repository;
 
 import com.apiforge.entity.Api;
+import com.apiforge.entity.ApiSubscriptionStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Lock;
@@ -31,5 +32,26 @@ public interface ApiRepository extends JpaRepository<Api, Long> {
             @Param("search") String search,
             @Param("httpMethod") String httpMethod,
             @Param("status") String status,
+            Pageable pageable);
+
+    @Query("""
+            select api from Api api
+            where (:search is null
+                or lower(api.name) like lower(concat('%', :search, '%'))
+                or lower(coalesce(api.description, '')) like lower(concat('%', :search, '%')))
+              and (:httpMethod is null or upper(api.httpMethod) = :httpMethod)
+              and (:status is null or upper(api.status) = :status)
+              and exists (
+                  select subscription.subscriptionId from ApiSubscription subscription
+                  where subscription.api = api
+                    and subscription.developer.userId = :developerId
+                    and subscription.status = :subscriptionStatus)
+            """)
+    Page<Api> searchSubscribedApis(
+            @Param("search") String search,
+            @Param("httpMethod") String httpMethod,
+            @Param("status") String status,
+            @Param("developerId") Long developerId,
+            @Param("subscriptionStatus") ApiSubscriptionStatus subscriptionStatus,
             Pageable pageable);
 }

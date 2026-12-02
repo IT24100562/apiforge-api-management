@@ -6,12 +6,18 @@ import com.apiforge.dto.ApiResponse;
 import com.apiforge.dto.ApiUpdateRequest;
 import com.apiforge.entity.Api;
 import com.apiforge.entity.ApiLifecycleStatus;
+import com.apiforge.entity.ApiSubscriptionStatus;
 import com.apiforge.exception.ConflictException;
 import com.apiforge.exception.ResourceNotFoundException;
 import com.apiforge.repository.ApiRepository;
+import com.apiforge.repository.ApiSubscriptionRepository;
 import com.apiforge.repository.ApiVersionRepository;
+import com.apiforge.security.ApiKeyAuthenticationToken;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,27 +29,48 @@ public class ApiService {
 
     private final ApiRepository apiRepository;
     private final ApiVersionRepository apiVersionRepository;
+    private final ApiSubscriptionRepository subscriptionRepository;
     private final AuditLogService auditLogService;
 
     public ApiService(
             ApiRepository apiRepository,
             ApiVersionRepository apiVersionRepository,
+            ApiSubscriptionRepository subscriptionRepository,
             AuditLogService auditLogService) {
         this.apiRepository = apiRepository;
         this.apiVersionRepository = apiVersionRepository;
+        this.subscriptionRepository = subscriptionRepository;
         this.auditLogService = auditLogService;
     }
 
     @Transactional(readOnly = true)
     public Page<ApiResponse> findAll(
             Pageable pageable, String search, String httpMethod, String status) {
+        Long apiKeyOwnerId = getAuthenticatedApiKeyOwnerId();
+        if (apiKeyOwnerId != null) {
+            return apiRepository.searchSubscribedApis(
+                            search,
+                            httpMethod,
+                            status,
+                            apiKeyOwnerId,
+                            ApiSubscriptionStatus.APPROVED,
+                            pageable)
+                    .map(ApiService::toResponse);
+        }
         return apiRepository.searchApis(search, httpMethod, status, pageable)
                 .map(ApiService::toResponse);
     }
 
     @Transactional(readOnly = true)
     public ApiResponse findById(Long apiId) {
-        return toResponse(findEntityById(apiId));
+        Api api = findEntityById(apiId);
+        Long apiKeyOwnerId = getAuthenticatedApiKeyOwnerId();
+        if (apiKeyOwnerId != null
+                && !subscriptionRepository.existsByDeveloper_UserIdAndApi_ApiIdAndStatus(
+                        apiKeyOwnerId, apiId, ApiSubscriptionStatus.APPROVED)) {
+            throw new AccessDeniedException("An approved subscription is required to read this API");
+        }
+        return toResponse(api);
     }
 
     public ApiResponse create(ApiCreateRequest request) {
@@ -90,8 +117,24 @@ public class ApiService {
         if (apiVersionRepository.existsByApi_ApiId(apiId)) {
             throw new ConflictException("API cannot be deleted while versions exist");
         }
+        if (subscriptionRepository.existsByApi_ApiId(apiId)) {
+            throw new ConflictException("API cannot be deleted while subscription history exists");
+        }
         apiRepository.delete(api);
         auditLogService.record("DELETE", "API", apiId);
+    }
+
+    private Long getAuthenticatedApiKeyOwnerId() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (!(authentication instanceof ApiKeyAuthenticationToken apiKeyAuthentication)
+                || !authentication.isAuthenticated()) {
+            return null;
+        }
+        Long ownerId = apiKeyAuthentication.getOwnerId();
+        if (ownerId == null) {
+            throw new AccessDeniedException("API key owner is unavailable");
+        }
+        return ownerId;
     }
 
     private Api findEntityById(Long apiId) {
