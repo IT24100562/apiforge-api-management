@@ -66,6 +66,66 @@ The existing MySQL connection settings, port `8080`, and Hibernate
 application tables at startup; review this behavior and use managed migrations
 before production deployment.
 
+### Health monitoring
+
+The existing public `GET /api/health` response is unchanged. Actuator exposes
+health and the Prometheus scrape endpoint:
+
+- `GET /actuator/health`: overall application status.
+- `GET /actuator/health/liveness`: process liveness; it does not depend on
+  MySQL or Redis health.
+- `GET /actuator/health/readiness`: startup readiness plus MySQL and Redis
+  health. It remains unavailable until application initialization is complete.
+
+Unauthenticated health responses expose only the configured public health
+status and probe group names, not component details. Component names and details
+are shown only to an authenticated `ADMIN` JWT. When unhealthy, Admin-visible
+health details may include error metadata supplied by health contributors; it
+is not guaranteed to be sanitized. `GET /actuator/prometheus` requires an
+`ADMIN` JWT. All other `/actuator` paths are denied and are not exposed.
+
+The built-in Spring MVC instrumentation exports `http_server_requests_seconds`
+with request counts (`_count`), total duration (`_sum`), and maximum duration
+(`_max`). Its standard labels include HTTP method, status, outcome, exception
+type, and the matched route template (not the raw URL). No custom metric labels
+are added.
+
+Configure Prometheus to scrape the endpoint using a securely provisioned,
+current Admin JWT; do not put credentials in this repository:
+
+```yaml
+scrape_configs:
+  - job_name: apiforge
+    metrics_path: /actuator/prometheus
+    bearer_token_file: /run/secrets/apiforge-admin-jwt
+    static_configs:
+      - targets: ["localhost:8080"]
+```
+
+Protect and refresh the token file according to your deployment's secret
+management and JWT expiration policy.
+
+### Application logs and request correlation
+
+Console application logs use Spring Boot's Logstash-compatible structured JSON
+format. The `correlationId` field is populated from `X-Correlation-ID` for the
+duration of each request, and the same ID is returned in the response header.
+Incoming IDs are accepted only when they contain 1-64 ASCII letters, digits,
+periods, underscores, or hyphens; missing or invalid IDs are replaced with a
+generated UUID.
+
+Application logs do not record credentials, authorization headers, request or
+response bodies, or database connection details. Existing database-backed API
+request and audit logs remain separate and unchanged. Correlation IDs are not
+added as metric labels; HTTP metrics retain bounded standard labels including
+the matched route template.
+
+Ship the JSON console output to the deployment's log collector and use
+`correlationId` to find related application log entries. For operational
+monitoring, Prometheus can scrape `GET /actuator/prometheus` with a current
+Admin JWT as described above; use the public liveness and readiness endpoints
+for process and dependency health checks.
+
 ## Authentication and authorization
 
 `POST /api/auth/login` authenticates an account and returns a signed JWT. Send
