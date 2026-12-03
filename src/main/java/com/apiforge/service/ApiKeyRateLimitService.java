@@ -4,10 +4,14 @@ import com.apiforge.dto.ApiKeyRateLimitResponse;
 import com.apiforge.dto.ApiKeyRateLimitUpdateRequest;
 import com.apiforge.entity.ApiKey;
 import com.apiforge.entity.ApiKeyRateLimitPolicy;
+import com.apiforge.entity.ApiPlan;
+import com.apiforge.entity.ApiSubscription;
+import com.apiforge.entity.ApiSubscriptionStatus;
 import com.apiforge.entity.ApiUser;
 import com.apiforge.exception.ResourceNotFoundException;
 import com.apiforge.repository.ApiKeyRateLimitPolicyRepository;
 import com.apiforge.repository.ApiKeyRepository;
+import com.apiforge.repository.ApiSubscriptionRepository;
 import com.apiforge.repository.ApiUserRepository;
 import com.apiforge.security.ApiUserPrincipal;
 import jakarta.persistence.LockTimeoutException;
@@ -24,6 +28,7 @@ public class ApiKeyRateLimitService {
 
     private final ApiKeyRateLimitPolicyRepository policyRepository;
     private final ApiKeyRepository apiKeyRepository;
+    private final ApiSubscriptionRepository subscriptionRepository;
     private final ApiUserRepository userRepository;
     private final AuditLogService auditLogService;
     private final ApiKeyRateLimitCounterStore counterStore;
@@ -31,11 +36,13 @@ public class ApiKeyRateLimitService {
     public ApiKeyRateLimitService(
             ApiKeyRateLimitPolicyRepository policyRepository,
             ApiKeyRepository apiKeyRepository,
+            ApiSubscriptionRepository subscriptionRepository,
             ApiUserRepository userRepository,
             AuditLogService auditLogService,
             ApiKeyRateLimitCounterStore counterStore) {
         this.policyRepository = policyRepository;
         this.apiKeyRepository = apiKeyRepository;
+        this.subscriptionRepository = subscriptionRepository;
         this.userRepository = userRepository;
         this.auditLogService = auditLogService;
         this.counterStore = counterStore;
@@ -43,9 +50,69 @@ public class ApiKeyRateLimitService {
 
     @Transactional
     public RateLimitDecision consume(Long apiKeyId) {
+        return consumePerKey(apiKeyId);
+    }
+
+    @Transactional
+    public RateLimitDecision consumeForApi(Long apiKeyId, Long developerId, Long apiId) {
         ApiKeyRateLimitPolicy policy = findPolicyForUpdate(apiKeyId);
+        ApiSubscription subscription = subscriptionRepository
+                .findWithPlanByDeveloper_UserIdAndApi_ApiIdAndStatus(
+                        developerId, apiId, ApiSubscriptionStatus.APPROVED)
+                .orElse(null);
+        if (subscription == null) {
+            return consumePerKey(policy, apiKeyId);
+        }
+
+        ApiPlan plan = subscription.getPlan();
+        if (plan == null || plan.getDailyRequestLimit() <= 0) {
+            throw new ApiKeyRateLimitStorageException(
+                    "An approved API subscription has no valid assigned plan");
+        }
+
+        ApiKeyRateLimitCounterStore.CombinedCounterSnapshot counter =
+                counterStore.consumeWithSubscriptionQuota(
+                apiKeyId,
+                policy.getPolicyVersion(),
+                policy.getRequestLimit(),
+                policy.getWindowSeconds(),
+                policy.isEnabled(),
+                subscription.getSubscriptionId(),
+                plan.getDailyRequestLimit());
+        ApiKeyRateLimitResponse perKeyQuota = policy.isEnabled()
+                ? toResponse(policy, new ApiKeyRateLimitCounterStore.CounterSnapshot(
+                        counter.perKeyAllowed(),
+                        counter.requestsUsed(),
+                        counter.windowStart(),
+                        counter.windowEnd(),
+                        counter.resetAfterSeconds()))
+                : null;
+        long dailyRemaining = Math.max(
+                0, plan.getDailyRequestLimit() - counter.dailyRequestsUsed());
+        SubscriptionQuota subscriptionQuota = new SubscriptionQuota(
+                plan.getDailyRequestLimit(),
+                counter.dailyRequestsUsed(),
+                dailyRemaining,
+                counter.dailyWindowStart(),
+                counter.dailyWindowEnd(),
+                counter.dailyResetAfterSeconds());
+        return new RateLimitDecision(
+                policy.isEnabled(),
+                counter.allowed(),
+                perKeyQuota,
+                subscriptionQuota,
+                policy.isEnabled() && !counter.perKeyAllowed(),
+                !counter.dailyAllowed());
+    }
+
+    private RateLimitDecision consumePerKey(Long apiKeyId) {
+        ApiKeyRateLimitPolicy policy = findPolicyForUpdate(apiKeyId);
+        return consumePerKey(policy, apiKeyId);
+    }
+
+    private RateLimitDecision consumePerKey(ApiKeyRateLimitPolicy policy, Long apiKeyId) {
         if (!policy.isEnabled()) {
-            return new RateLimitDecision(false, true, null);
+            return new RateLimitDecision(false, true, null, null, false, false);
         }
 
         ApiKeyRateLimitCounterStore.CounterSnapshot counter = counterStore.consume(
@@ -54,7 +121,12 @@ public class ApiKeyRateLimitService {
                 policy.getRequestLimit(),
                 policy.getWindowSeconds());
         return new RateLimitDecision(
-                true, counter.allowed(), toResponse(policy, counter));
+                true,
+                counter.allowed(),
+                toResponse(policy, counter),
+                null,
+                !counter.allowed(),
+                false);
     }
 
     @Transactional(readOnly = true)
@@ -177,6 +249,18 @@ public class ApiKeyRateLimitService {
     public record RateLimitDecision(
             boolean enabled,
             boolean allowed,
-            ApiKeyRateLimitResponse quota) {
+            ApiKeyRateLimitResponse quota,
+            SubscriptionQuota subscriptionQuota,
+            boolean perKeyLimitExceeded,
+            boolean subscriptionLimitExceeded) {
+    }
+
+    public record SubscriptionQuota(
+            long requestLimit,
+            long requestsUsed,
+            long remainingRequests,
+            Instant windowStart,
+            Instant windowEnd,
+            long resetAfterSeconds) {
     }
 }

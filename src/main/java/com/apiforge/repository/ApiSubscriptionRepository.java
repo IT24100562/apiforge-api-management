@@ -43,6 +43,10 @@ public interface ApiSubscriptionRepository extends JpaRepository<ApiSubscription
     @EntityGraph(attributePaths = {"developer", "api", "reviewedBy", "plan"})
     Optional<ApiSubscription> findWithRelationshipsBySubscriptionId(Long subscriptionId);
 
+    @EntityGraph(attributePaths = "plan")
+    Optional<ApiSubscription> findWithPlanByDeveloper_UserIdAndApi_ApiIdAndStatus(
+            Long developerId, Long apiId, ApiSubscriptionStatus status);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select subscription from ApiSubscription subscription "
             + "where subscription.subscriptionId = :subscriptionId")

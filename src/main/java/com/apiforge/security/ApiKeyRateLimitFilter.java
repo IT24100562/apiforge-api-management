@@ -31,6 +31,8 @@ public class ApiKeyRateLimitFilter extends OncePerRequestFilter {
     private static final Logger logger = LoggerFactory.getLogger(ApiKeyRateLimitFilter.class);
     private static final Pattern API_CATALOG_READ_PATH =
             Pattern.compile("/api/apis(?:/[0-9]+)?");
+    private static final Pattern API_DETAIL_READ_PATH =
+            Pattern.compile("/api/apis/([0-9]+)");
 
     private final ApiKeyRateLimitService rateLimitService;
     private final ObjectMapper objectMapper;
@@ -56,8 +58,19 @@ public class ApiKeyRateLimitFilter extends OncePerRequestFilter {
         }
 
         ApiKeyRateLimitService.RateLimitDecision decision;
+        Long apiId = apiIdForDetailRead(request);
         try {
-            decision = rateLimitService.consume(apiKeyAuthentication.getApiKeyId());
+            if (apiId == null) {
+                decision = rateLimitService.consume(apiKeyAuthentication.getApiKeyId());
+            } else if (apiKeyAuthentication.getOwnerId() == null) {
+                throw new ApiKeyRateLimitStorageException(
+                        "API key owner is unavailable for subscription quota enforcement");
+            } else {
+                decision = rateLimitService.consumeForApi(
+                        apiKeyAuthentication.getApiKeyId(),
+                        apiKeyAuthentication.getOwnerId(),
+                        apiId);
+            }
         } catch (ApiKeyRateLimitStorageException
                  | DataAccessException
                  | TransactionException
@@ -74,15 +87,30 @@ public class ApiKeyRateLimitFilter extends OncePerRequestFilter {
         if (decision.enabled()) {
             long resetAfterSeconds = decision.quota().resetAfterSeconds();
             writeRateLimitHeaders(response, decision.quota(), resetAfterSeconds);
-            if (!decision.allowed()) {
-                response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(resetAfterSeconds));
-            }
+        }
+        if (decision.subscriptionQuota() != null) {
+            writeSubscriptionRateLimitHeaders(response, decision.subscriptionQuota());
         }
         if (!decision.allowed()) {
+            long retryAfterSeconds = 0;
+            if (decision.perKeyLimitExceeded()) {
+                retryAfterSeconds = decision.quota().resetAfterSeconds();
+            }
+            if (decision.subscriptionLimitExceeded()) {
+                retryAfterSeconds = Math.max(
+                        retryAfterSeconds,
+                        decision.subscriptionQuota().resetAfterSeconds());
+            }
+            response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(retryAfterSeconds));
+            String message = decision.perKeyLimitExceeded()
+                    ? decision.subscriptionLimitExceeded()
+                            ? "API key rate limit and API subscription daily quota exceeded"
+                            : "API key rate limit exceeded"
+                    : "API subscription daily quota exceeded";
             writeError(
                     response,
                     HttpStatus.TOO_MANY_REQUESTS,
-                    "API key rate limit exceeded");
+                    message);
             return;
         }
 
@@ -96,6 +124,20 @@ public class ApiKeyRateLimitFilter extends OncePerRequestFilter {
                 && API_CATALOG_READ_PATH.matcher(path).matches();
     }
 
+    private Long apiIdForDetailRead(HttpServletRequest request) {
+        String contextPath = request.getContextPath();
+        String path = request.getRequestURI().substring(contextPath.length());
+        var matcher = API_DETAIL_READ_PATH.matcher(path);
+        if (!"GET".equals(request.getMethod()) || !matcher.matches()) {
+            return null;
+        }
+        try {
+            return Long.valueOf(matcher.group(1));
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+    }
+
     private void writeRateLimitHeaders(
             HttpServletResponse response,
             ApiKeyRateLimitResponse quota,
@@ -103,6 +145,17 @@ public class ApiKeyRateLimitFilter extends OncePerRequestFilter {
         response.setHeader("RateLimit-Limit", Integer.toString(quota.requestLimit()));
         response.setHeader("RateLimit-Remaining", Long.toString(quota.remainingRequests()));
         response.setHeader("RateLimit-Reset", Long.toString(resetAfterSeconds));
+    }
+
+    private void writeSubscriptionRateLimitHeaders(
+            HttpServletResponse response,
+            ApiKeyRateLimitService.SubscriptionQuota quota) {
+        response.setHeader(
+                "Subscription-RateLimit-Limit", Long.toString(quota.requestLimit()));
+        response.setHeader(
+                "Subscription-RateLimit-Remaining", Long.toString(quota.remainingRequests()));
+        response.setHeader(
+                "Subscription-RateLimit-Reset", Long.toString(quota.resetAfterSeconds()));
     }
 
     private void writeError(

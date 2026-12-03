@@ -190,12 +190,23 @@ also bounds other InnoDB lock waits on those connections. A timeout while
 consuming quota or updating a policy returns HTTP `503` using the standard API
 error body; unrelated database errors retain their existing handling.
 
-API-key-authenticated requests to `GET /api/apis` and `GET /api/apis/{apiId}`
-use a fixed UTC window. The window starts at the UTC epoch-aligned boundary
-for its configured length. For example, a 60-second policy resets at each
-UTC minute boundary. Admitted requests increment the quota; rejected requests
-do not. A policy update resets that key's counter in the current UTC-aligned
-window; normal resets continue at the configured window boundaries.
+API-key-authenticated requests to `GET /api/apis` and
+`GET /api/apis/{apiId}` use the key's fixed UTC window. The window starts at
+the UTC epoch-aligned boundary for its configured length. For example, a
+60-second policy resets at each UTC minute boundary. Admitted requests
+increment the counter; rejected requests do not. A policy update resets that
+key's counter in the current UTC-aligned window; normal resets continue at the
+configured window boundaries.
+
+Direct API-key reads of `GET /api/apis/{apiId}` also enforce the assigned
+plan's daily request limit for the owner's APPROVED Developer/API
+subscription. This is a shared counter: all API keys owned by the same
+Developer consume the same daily quota for that subscription. The quota resets
+at UTC midnight, using Redis server time. The collection endpoint
+`GET /api/apis` remains subject only to the per-key fixed-window policy because
+one collection response can contain APIs from multiple subscriptions. JWT-only
+requests are not subject to either API-key limit. These limits meter APIForge
+catalog access, not upstream API execution.
 
 An Admin can read or update a policy using the user-scoped endpoints above.
 The `PUT` request requires all fields and validates `requestLimit` from 1 to
@@ -209,41 +220,55 @@ The `PUT` request requires all fields and validates `requestLimit` from 1 to
 }
 ```
 
-Developers can read quota only for their own keys with
+Developers can read the per-key quota only for their own keys with
 `GET /api/api-keys/{apiKeyId}/quota`. Developers cannot modify policies, and
 an ownership mismatch returns `404` without revealing another user's policy.
-An explicitly disabled policy admits valid API-key catalog requests without
-quota accounting or rate-limit headers; disabling is Admin-only and audited.
-A missing policy is not treated as disabled.
+An explicitly disabled per-key policy bypasses only the short-window limit.
+On a direct detail read with an approved subscription, the daily subscription
+quota remains enforced and its headers are still returned. On collection reads,
+a disabled per-key policy admits valid API-key requests without rate-limit
+headers. Disabling is Admin-only and audited. A missing policy is not treated
+as disabled.
 
-Enabled API-key responses include `RateLimit-Limit`,
-`RateLimit-Remaining`, and `RateLimit-Reset`. The reset value is the number of
-seconds until the end of the current window, rounded up. When the limit is
-exceeded, the API returns `429 Too Many Requests`, the standard API error
-body, `Retry-After` in seconds, and the same rate-limit headers (remaining is
-zero). Rate-limited calls remain visible in API-key usage history with status
-429; JWT-only calls do not consume API-key quota.
+Responses with an enabled per-key policy include `RateLimit-Limit`,
+`RateLimit-Remaining`, and `RateLimit-Reset`. For direct detail reads with an
+approved subscription, responses also include
+`Subscription-RateLimit-Limit`, `Subscription-RateLimit-Remaining`, and
+`Subscription-RateLimit-Reset`. Reset values are seconds until the respective
+fixed-window or UTC-midnight reset, rounded up. If either quota is exceeded,
+the API returns `429 Too Many Requests`, the standard API error body, and
+`Retry-After` in seconds. If both are exceeded, `Retry-After` uses the later
+reset time because both limits must permit the next request. Rate-limited
+calls remain visible in API-key usage history with status 429; JWT-only calls
+do not consume API-key quota.
 The `updatedAt` field in policy and quota responses records the most recent
 policy modification; Redis counter activity does not update it.
 
-MySQL remains the source of truth for each policy, including its enabled state,
-request limit, and window length. Redis stores counters under a versioned,
-non-secret key namespace; raw API key credentials are never sent to Redis or
-included in rate-limit logs. A Redis Lua script uses Redis server time and
-performs the fixed-window check and admitted-request increment atomically, so
-concurrent backend instances share counters without exceeding the configured
-limit. Redis expires each counter at the end of its window. Policy updates
-advance the MySQL policy version, starting a fresh Redis counter without
-requiring a cross-database transaction. Counter state is shared by all backend
-instances connected to the same Redis deployment.
+MySQL remains the source of truth for the per-key policy and assigned plan.
+Redis stores counters under versioned, non-secret key namespaces; raw API key
+credentials are never sent to Redis or included in rate-limit logs. One Redis
+Lua operation checks both the per-key fixed-window counter and the
+subscription's daily counter before changing either. It increments both only
+when both limits allow the request. Concurrent backend instances connected to
+the same Redis primary share the counters atomically. Per-key counter keys
+include the per-key policy version; plan policy versions do not form part of
+the daily counter key.
 
-If Redis is unavailable or returns invalid counter state, enabled policies
-fail closed with HTTP `503`; there is no fallback to local or MySQL counters.
-Disabled policies bypass Redis and continue admitting valid API-key catalog
-requests without quota headers. JWT-only requests do not use API-key policies.
-Fixed windows can allow a burst around a window boundary; these limits apply
-to APIForge's catalog endpoints, not to external API execution, since APIForge
-is not an executing gateway or proxy.
+Updating a plan's daily limit or changing an assigned plan does not reset
+current-day usage. A lower limit blocks requests when usage is already at or
+above it; a higher limit preserves usage and allows requests up to the new
+limit. A request that loaded an older database quota snapshot before an update
+may use that snapshot once. Deactivating an assigned plan does not invalidate
+existing subscriptions; it only prevents new assignments.
+
+If Redis is unavailable or returns invalid counter state, or an approved
+subscription has no valid assigned plan, enforcement fails closed with HTTP
+`503`; there is no fallback to local or MySQL counters. A 503 response does not
+include quota snapshot headers. Collection requests and direct reads without an
+approved subscription do not receive subscription quota headers. Fixed
+windows can allow a burst around a window boundary. These limits apply only to
+APIForge's catalog endpoints; APIForge does not execute or proxy upstream API
+requests.
 
 The API catalog accepts `page` (default `0`), `size` (default `10`), and
 `sort` (default `createdAt,desc`), plus optional `search`, `httpMethod`, and
@@ -391,10 +416,11 @@ Activate or deactivate a plan using `PATCH /api/plans/{planId}/activation` with
 `{"active": true}` or `{"active": false}`. Plan creation, updates, and actual
 activation-state changes are written to the audit log. Plans cannot be deleted.
 
-Daily plan quotas are not enforced by Redis or API-key requests in this phase.
-Existing per-key rate limits and API-key catalog entitlement behavior remain
-unchanged. Plan assignment controls catalog subscription metadata only; APIForge
-does not execute or proxy upstream API requests.
+Assigned plan daily quotas are enforced for API-key direct catalog detail
+reads, in addition to the per-key fixed-window policy. Collection reads remain
+per-key-only. Plan assignment controls catalog subscription metadata and
+catalog-access quotas; APIForge does not execute or proxy upstream API
+requests.
 
 ### API version management
 

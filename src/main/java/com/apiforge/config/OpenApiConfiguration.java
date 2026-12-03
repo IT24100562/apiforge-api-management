@@ -26,7 +26,8 @@ public class OpenApiConfiguration {
                                 + "Subscription requests are reviewed by admins; API keys can read only catalog entries "
                                 + "with an APPROVED subscription for their owner. "
                                 + "Approving a subscription assigns the active FREE plan; admins can assign other "
-                                + "active plans. "
+                                + "active plans. API-key detail reads enforce a shared per-subscription daily quota "
+                                + "in addition to the per-key rate limit; collection reads use the per-key limit only. "
                                 + "Lifecycle changes require an ADMIN JWT and advance one state at a time; "
                                 + "subscription enforcement applies only to APIForge catalog access, not upstream execution. "
                                 + "APIForge catalogs APIs but does not execute or proxy them."))

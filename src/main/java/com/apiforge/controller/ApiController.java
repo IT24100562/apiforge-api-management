@@ -59,11 +59,12 @@ public class ApiController {
     @Operation(
             summary = "List API catalog entries",
             description = "JWT users retain catalog access. API keys receive only catalog entries for "
-                    + "which their owner has an APPROVED subscription.")
+                    + "which their owner has an APPROVED subscription. API-key requests use only the "
+                    + "per-key fixed-window rate limit; the subscription daily quota applies to detail reads.")
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "200",
-                    description = "Catalog page. Rate-limit headers are present for enabled API keys.",
+                    description = "Catalog page. Per-key rate-limit headers are present when that policy is enabled.",
                     headers = {
                             @Header(name = "RateLimit-Limit", description = "Configured requests per fixed window"),
                             @Header(name = "RateLimit-Remaining", description = "Admitted requests remaining in this window"),
@@ -71,7 +72,7 @@ public class ApiController {
                     }),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "429",
-                    description = "API-key request limit exceeded",
+                    description = "API-key per-key request limit exceeded",
                     headers = {
                             @Header(name = "Retry-After", description = "Seconds until requests can be admitted again"),
                             @Header(name = "RateLimit-Limit", description = "Configured requests per fixed window"),
@@ -152,29 +153,43 @@ public class ApiController {
     @Operation(
             summary = "Read an API catalog entry",
             description = "JWT users retain catalog access. API keys require an APPROVED subscription "
-                    + "for the requested API.")
+                    + "for the requested API. API-key requests are subject to the per-key fixed-window limit "
+                    + "when that policy is enabled and to the subscription's shared daily quota when an approved "
+                    + "subscription with an assigned plan applies. The daily quota is shared across the Developer's "
+                    + "keys and resets at UTC midnight. This meters APIForge catalog access, not upstream execution.")
     @ApiResponses({
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "200",
-                    description = "Catalog entry. Rate-limit headers are present for enabled API keys.",
+                    description = "Catalog entry. RateLimit-* headers are returned only when the API key's "
+                            + "per-key policy is enabled. Subscription-RateLimit-* headers are returned when an "
+                            + "approved subscription with an assigned plan applies.",
                     headers = {
-                            @Header(name = "RateLimit-Limit", description = "Configured requests per fixed window"),
-                            @Header(name = "RateLimit-Remaining", description = "Admitted requests remaining in this window"),
-                            @Header(name = "RateLimit-Reset", description = "Seconds until the fixed window resets")
+                            @Header(name = "RateLimit-Limit", description = "Configured requests per fixed window; returned only when the per-key policy is enabled"),
+                            @Header(name = "RateLimit-Remaining", description = "Admitted requests remaining in this window; returned only when the per-key policy is enabled"),
+                            @Header(name = "RateLimit-Reset", description = "Seconds until the fixed window resets; returned only when the per-key policy is enabled"),
+                            @Header(name = "Subscription-RateLimit-Limit", description = "Assigned plan's daily request limit; returned when subscription quota enforcement applies"),
+                            @Header(name = "Subscription-RateLimit-Remaining", description = "Daily requests remaining for this Developer/API subscription; returned when subscription quota enforcement applies"),
+                            @Header(name = "Subscription-RateLimit-Reset", description = "Seconds until the UTC daily quota reset; returned when subscription quota enforcement applies")
                     }),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "429",
-                    description = "API-key request limit exceeded",
+                    description = "Either the per-key fixed-window limit or the subscription daily quota was exceeded. "
+                            + "RateLimit-* headers are omitted when the per-key policy is disabled. "
+                            + "Subscription-RateLimit-* headers are included when subscription quota enforcement applies. "
+                            + "If both limits are exceeded, Retry-After uses the later reset.",
                     headers = {
                             @Header(name = "Retry-After", description = "Seconds until requests can be admitted again"),
-                            @Header(name = "RateLimit-Limit", description = "Configured requests per fixed window"),
-                            @Header(name = "RateLimit-Remaining", description = "Zero while the limit is exceeded"),
-                            @Header(name = "RateLimit-Reset", description = "Seconds until the fixed window resets")
+                            @Header(name = "RateLimit-Limit", description = "Configured requests per fixed window; omitted when the per-key policy is disabled"),
+                            @Header(name = "RateLimit-Remaining", description = "Zero when the per-key limit is exceeded; omitted when the per-key policy is disabled"),
+                            @Header(name = "RateLimit-Reset", description = "Seconds until the fixed window resets; omitted when the per-key policy is disabled"),
+                            @Header(name = "Subscription-RateLimit-Limit", description = "Assigned plan's daily request limit; included when subscription quota enforcement applies"),
+                            @Header(name = "Subscription-RateLimit-Remaining", description = "Zero when the daily quota is exhausted; included when subscription quota enforcement applies"),
+                            @Header(name = "Subscription-RateLimit-Reset", description = "Seconds until the UTC daily quota reset; included when subscription quota enforcement applies")
                     },
                     content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))),
             @io.swagger.v3.oas.annotations.responses.ApiResponse(
                     responseCode = "503",
-                    description = "Rate-limit storage is unavailable; the request is not allowed through",
+                    description = "Rate-limit or subscription quota storage is unavailable; the request is not allowed through",
                     content = @Content(schema = @Schema(implementation = ApiErrorResponse.class)))
     })
     @SecurityRequirements({
