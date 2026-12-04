@@ -11,6 +11,7 @@ import com.apiforge.entity.ApiPlan;
 import com.apiforge.entity.ApiPlanCode;
 import com.apiforge.entity.ApiSubscription;
 import com.apiforge.entity.ApiSubscriptionStatus;
+import com.apiforge.entity.ApiKeyRateLimitPolicyPublicationEvent;
 import com.apiforge.entity.ApiUser;
 import com.apiforge.exception.ConflictException;
 import com.apiforge.exception.InvalidRequestException;
@@ -18,6 +19,7 @@ import com.apiforge.exception.ResourceNotFoundException;
 import com.apiforge.repository.ApiPlanRepository;
 import com.apiforge.repository.ApiRepository;
 import com.apiforge.repository.ApiSubscriptionRepository;
+import com.apiforge.repository.ApiKeyRateLimitPolicyPublicationEventRepository;
 import com.apiforge.repository.ApiUserRepository;
 import com.apiforge.security.ApiUserPrincipal;
 import org.springframework.data.domain.Page;
@@ -39,6 +41,7 @@ public class ApiSubscriptionService {
     private static final String SUBSCRIPTION_ENTITY = "API_SUBSCRIPTION";
 
     private final ApiSubscriptionRepository subscriptionRepository;
+    private final ApiKeyRateLimitPolicyPublicationEventRepository publicationEventRepository;
     private final ApiRepository apiRepository;
     private final ApiPlanRepository planRepository;
     private final ApiUserRepository userRepository;
@@ -46,11 +49,13 @@ public class ApiSubscriptionService {
 
     public ApiSubscriptionService(
             ApiSubscriptionRepository subscriptionRepository,
+            ApiKeyRateLimitPolicyPublicationEventRepository publicationEventRepository,
             ApiRepository apiRepository,
             ApiPlanRepository planRepository,
             ApiUserRepository userRepository,
             AuditLogService auditLogService) {
         this.subscriptionRepository = subscriptionRepository;
+        this.publicationEventRepository = publicationEventRepository;
         this.apiRepository = apiRepository;
         this.planRepository = planRepository;
         this.userRepository = userRepository;
@@ -127,6 +132,10 @@ public class ApiSubscriptionService {
     public ApiSubscriptionResponse review(
             Long subscriptionId, ApiSubscriptionReviewRequest request) {
         ApiUser reviewer = findCurrentUserWithRole(ADMIN_ROLE);
+        ApiSubscriptionReviewRequest.Decision decision = request.status();
+        ApiPlan freePlan = decision == ApiSubscriptionReviewRequest.Decision.APPROVED
+                ? findActiveFreePlanForUpdate()
+                : null;
         ApiSubscription subscription = subscriptionRepository.findByIdForUpdate(subscriptionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Subscription not found"));
         if (subscription.getStatus() != ApiSubscriptionStatus.PENDING) {
@@ -136,14 +145,12 @@ public class ApiSubscriptionService {
         String rejectionReason = normalizeRejectionReason(request);
         ApiSubscriptionStatus newStatus =
                 ApiSubscriptionStatus.valueOf(request.status().name());
-        ApiPlan freePlan = newStatus == ApiSubscriptionStatus.APPROVED
-                ? findActiveFreePlanForUpdate()
-                : null;
         if (freePlan != null) {
             subscription.assignPlan(freePlan);
         }
         subscription.review(newStatus, reviewer, LocalDateTime.now(), rejectionReason);
         if (freePlan != null) {
+            publishQuotaSnapshot(subscription, freePlan);
             auditLogService.record(
                     "ASSIGN_PLAN",
                     "API_SUBSCRIPTION_PLAN",
@@ -161,17 +168,16 @@ public class ApiSubscriptionService {
     public ApiSubscriptionResponse assignPlan(
             Long subscriptionId, ApiSubscriptionPlanAssignmentRequest request) {
         findCurrentUserWithRole(ADMIN_ROLE);
-        ApiSubscription subscription = subscriptionRepository.findByIdForUpdate(subscriptionId)
-                .orElseThrow(() -> new ResourceNotFoundException("Subscription not found"));
-        if (subscription.getStatus() != ApiSubscriptionStatus.APPROVED) {
-            throw new ConflictException("Only approved subscriptions can be assigned a plan");
-        }
-
         ApiPlan plan = planRepository.findByIdForUpdate(request.planId())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "API plan not found: " + request.planId()));
         if (!plan.isActive()) {
             throw new ConflictException("Inactive API plans cannot be assigned");
+        }
+        ApiSubscription subscription = subscriptionRepository.findByIdForUpdate(subscriptionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Subscription not found"));
+        if (subscription.getStatus() != ApiSubscriptionStatus.APPROVED) {
+            throw new ConflictException("Only approved subscriptions can be assigned a plan");
         }
 
         ApiPlan previousPlan = subscription.getPlan();
@@ -180,12 +186,23 @@ public class ApiSubscriptionService {
         }
 
         subscription.assignPlan(plan);
+        publishQuotaSnapshot(subscription, plan);
         String previousPlanId = previousPlan == null ? "null" : previousPlan.getId().toString();
         auditLogService.record(
                 previousPlan == null ? "ASSIGN_PLAN" : "CHANGE_PLAN",
                 "API_SUBSCRIPTION_PLAN",
                 subscriptionId + ":" + previousPlanId + "->" + plan.getId());
         return toResponse(subscription);
+    }
+
+    private void publishQuotaSnapshot(ApiSubscription subscription, ApiPlan plan) {
+        long policyVersion = subscription.advanceQuotaPolicyVersion();
+        publicationEventRepository.save(new ApiKeyRateLimitPolicyPublicationEvent(
+                subscription.getSubscriptionId(),
+                subscription.getDeveloper().getUserId(),
+                subscription.getApi().getApiId(),
+                policyVersion,
+                plan.getDailyRequestLimit()));
     }
 
     private ApiPlan findActiveFreePlanForUpdate() {

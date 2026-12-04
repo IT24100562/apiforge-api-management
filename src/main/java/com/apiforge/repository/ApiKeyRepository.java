@@ -11,7 +11,7 @@ import java.util.Optional;
 
 public interface ApiKeyRepository extends JpaRepository<ApiKey, Long> {
 
-    @EntityGraph(attributePaths = {"owner", "owner.roles"})
+    @EntityGraph(attributePaths = {"owner", "owner.roles", "rateLimitPolicy"})
     Optional<ApiKey> findByKeyId(String keyId);
 
     @EntityGraph(attributePaths = "owner")

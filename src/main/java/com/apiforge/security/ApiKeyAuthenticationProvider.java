@@ -67,8 +67,14 @@ public class ApiKeyAuthenticationProvider implements AuthenticationProvider {
                 .password("")
                 .authorities(new SimpleGrantedAuthority("ROLE_DEVELOPER"))
                 .build();
+        Long rateLimitPolicyVersion = storedKey.getRateLimitPolicy() == null
+                ? null
+                : storedKey.getRateLimitPolicy().getPolicyVersion();
         return ApiKeyAuthenticationToken.authenticated(
-                principal, storedKey.getApiKeyId(), owner.getUserId());
+                principal,
+                storedKey.getApiKeyId(),
+                owner.getUserId(),
+                rateLimitPolicyVersion);
     }
 
     @Override

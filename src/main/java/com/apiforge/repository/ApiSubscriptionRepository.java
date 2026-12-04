@@ -59,4 +59,12 @@ public interface ApiSubscriptionRepository extends JpaRepository<ApiSubscription
     List<ApiSubscription> findApprovedWithoutPlanForUpdate(
             @Param("status") ApiSubscriptionStatus status,
             Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select subscription from ApiSubscription subscription "
+            + "where subscription.status = :status and subscription.plan.id = :planId "
+            + "order by subscription.subscriptionId")
+    List<ApiSubscription> findApprovedByPlanIdForUpdate(
+            @Param("status") ApiSubscriptionStatus status,
+            @Param("planId") Long planId);
 }

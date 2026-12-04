@@ -1,5 +1,6 @@
 package com.apiforge.security;
 
+import com.apiforge.config.ApiApplicationReadiness;
 import com.apiforge.dto.ApiErrorResponse;
 import com.apiforge.dto.ApiKeyRateLimitResponse;
 import com.apiforge.service.ApiKeyRateLimitService;
@@ -36,11 +37,15 @@ public class ApiKeyRateLimitFilter extends OncePerRequestFilter {
 
     private final ApiKeyRateLimitService rateLimitService;
     private final ObjectMapper objectMapper;
+    private final ApiApplicationReadiness readiness;
 
     public ApiKeyRateLimitFilter(
-            ApiKeyRateLimitService rateLimitService, ObjectMapper objectMapper) {
+            ApiKeyRateLimitService rateLimitService,
+            ObjectMapper objectMapper,
+            ApiApplicationReadiness readiness) {
         this.rateLimitService = rateLimitService;
         this.objectMapper = objectMapper;
+        this.readiness = readiness;
     }
 
     @Override
@@ -57,19 +62,32 @@ public class ApiKeyRateLimitFilter extends OncePerRequestFilter {
             return;
         }
 
+        if (!readiness.isReady()) {
+            writeError(
+                    response,
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "Rate-limit enforcement is temporarily unavailable");
+            return;
+        }
+
         ApiKeyRateLimitService.RateLimitDecision decision;
         Long apiId = apiIdForDetailRead(request);
         try {
-            if (apiId == null) {
-                decision = rateLimitService.consume(apiKeyAuthentication.getApiKeyId());
-            } else if (apiKeyAuthentication.getOwnerId() == null) {
+            if (apiKeyAuthentication.getOwnerId() == null) {
                 throw new ApiKeyRateLimitStorageException(
-                        "API key owner is unavailable for subscription quota enforcement");
+                        "API key owner is unavailable for rate-limit enforcement");
+            }
+            if (apiId == null) {
+                decision = rateLimitService.consume(
+                        apiKeyAuthentication.getApiKeyId(),
+                        apiKeyAuthentication.getOwnerId(),
+                        apiKeyAuthentication.getRateLimitPolicyVersion());
             } else {
                 decision = rateLimitService.consumeForApi(
                         apiKeyAuthentication.getApiKeyId(),
                         apiKeyAuthentication.getOwnerId(),
-                        apiId);
+                        apiId,
+                        apiKeyAuthentication.getRateLimitPolicyVersion());
             }
         } catch (ApiKeyRateLimitStorageException
                  | DataAccessException

@@ -7,15 +7,18 @@ import com.apiforge.dto.ApiKeyUsageResponse;
 import com.apiforge.dto.ApiKeyUsageSummaryResponse;
 import com.apiforge.entity.ApiKey;
 import com.apiforge.entity.ApiKeyRateLimitPolicy;
+import com.apiforge.entity.ApiKeyRateLimitPolicyPublicationEvent;
 import com.apiforge.entity.ApiKeyUsage;
 import com.apiforge.entity.ApiUser;
 import com.apiforge.exception.InvalidRequestException;
 import com.apiforge.exception.ResourceNotFoundException;
 import com.apiforge.repository.ApiKeyRepository;
 import com.apiforge.repository.ApiKeyRateLimitPolicyRepository;
+import com.apiforge.repository.ApiKeyRateLimitPolicyPublicationEventRepository;
 import com.apiforge.repository.ApiKeyUsageRepository;
 import com.apiforge.repository.ApiUserRepository;
 import com.apiforge.security.ApiUserPrincipal;
+import com.apiforge.service.ApiKeyRateLimitPolicyOutboxService.ClaimedEvent;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -42,6 +45,7 @@ public class ApiKeyService {
 
     private final ApiKeyRepository apiKeyRepository;
     private final ApiKeyRateLimitPolicyRepository rateLimitPolicyRepository;
+    private final ApiKeyRateLimitPolicyPublicationEventRepository publicationEventRepository;
     private final ApiKeyUsageRepository apiKeyUsageRepository;
     private final ApiUserRepository userRepository;
     private final ApiKeyCryptography apiKeyCryptography;
@@ -50,19 +54,21 @@ public class ApiKeyService {
     public ApiKeyService(
             ApiKeyRepository apiKeyRepository,
             ApiKeyRateLimitPolicyRepository rateLimitPolicyRepository,
+            ApiKeyRateLimitPolicyPublicationEventRepository publicationEventRepository,
             ApiKeyUsageRepository apiKeyUsageRepository,
             ApiUserRepository userRepository,
             ApiKeyCryptography apiKeyCryptography,
             AuditLogService auditLogService) {
         this.apiKeyRepository = apiKeyRepository;
         this.rateLimitPolicyRepository = rateLimitPolicyRepository;
+        this.publicationEventRepository = publicationEventRepository;
         this.apiKeyUsageRepository = apiKeyUsageRepository;
         this.userRepository = userRepository;
         this.apiKeyCryptography = apiKeyCryptography;
         this.auditLogService = auditLogService;
     }
 
-    public ApiKeyCreatedResponse createForCurrentUser(ApiKeyCreateRequest request) {
+    public PreparedApiKey prepareCreateForCurrentUser(ApiKeyCreateRequest request) {
         ApiUser owner = findCurrentUser();
         Instant now = Instant.now();
         if (request.expiresAt() == null || !request.expiresAt().isAfter(now)) {
@@ -81,15 +87,40 @@ public class ApiKeyService {
         apiKey.setExpiresAt(request.expiresAt());
 
         ApiKey saved = apiKeyRepository.save(apiKey);
-        rateLimitPolicyRepository.save(new ApiKeyRateLimitPolicy(
+        ApiKeyRateLimitPolicy policy = new ApiKeyRateLimitPolicy(
                 saved,
                 true,
                 ApiKeyRateLimitPolicy.DEFAULT_REQUEST_LIMIT,
                 ApiKeyRateLimitPolicy.DEFAULT_WINDOW_SECONDS,
                 0,
-                Instant.now()));
+                Instant.now());
+        rateLimitPolicyRepository.save(policy);
+        ApiKeyRateLimitPolicyPublicationEvent publicationEvent =
+                publicationEventRepository.saveAndFlush(new ApiKeyRateLimitPolicyPublicationEvent(
+                saved.getApiKeyId(),
+                owner.getUserId(),
+                policy.getPolicyVersion(),
+                policy.isEnabled(),
+                policy.getRequestLimit(),
+                policy.getWindowSeconds()));
         auditLogService.record("CREATE", "API_KEY", saved.getApiKeyId());
-        return toCreatedResponse(saved, generatedKey.presentedKey());
+        return new PreparedApiKey(
+                toCreatedResponse(saved, generatedKey.presentedKey()),
+                new ClaimedEvent(
+                        publicationEvent.getEventId(),
+                        publicationEvent.getAggregateType(),
+                        publicationEvent.getAggregateId(),
+                        publicationEvent.getPolicyVersion(),
+                        publicationEvent.getSnapshotPayload(),
+                        publicationEvent.getPayloadHash(),
+                        publicationEvent.hasValidPayloadHash(),
+                        0,
+                        "initial-activation"));
+    }
+
+    public record PreparedApiKey(
+            ApiKeyCreatedResponse response,
+            ClaimedEvent initialPolicyEvent) {
     }
 
     @Transactional(readOnly = true)

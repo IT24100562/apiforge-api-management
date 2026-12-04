@@ -68,6 +68,12 @@ public class ApiSubscription {
     @Column(nullable = false, length = 20)
     private ApiSubscriptionStatus status = ApiSubscriptionStatus.PENDING;
 
+    @Column(
+            name = "quota_policy_version",
+            nullable = false,
+            columnDefinition = "BIGINT NOT NULL DEFAULT 0")
+    private long quotaPolicyVersion;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -104,6 +110,11 @@ public class ApiSubscription {
         this.plan = plan;
     }
 
+    public long advanceQuotaPolicyVersion() {
+        quotaPolicyVersion = Math.incrementExact(quotaPolicyVersion);
+        return quotaPolicyVersion;
+    }
+
     public void review(
             ApiSubscriptionStatus newStatus,
             ApiUser reviewer,
@@ -133,6 +144,10 @@ public class ApiSubscription {
 
     public ApiSubscriptionStatus getStatus() {
         return status;
+    }
+
+    public long getQuotaPolicyVersion() {
+        return quotaPolicyVersion;
     }
 
     public LocalDateTime getCreatedAt() {

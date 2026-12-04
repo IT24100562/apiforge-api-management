@@ -5,9 +5,14 @@ import com.apiforge.dto.ApiPlanCreateRequest;
 import com.apiforge.dto.ApiPlanResponse;
 import com.apiforge.dto.ApiPlanUpdateRequest;
 import com.apiforge.entity.ApiPlan;
+import com.apiforge.entity.ApiKeyRateLimitPolicyPublicationEvent;
+import com.apiforge.entity.ApiSubscription;
+import com.apiforge.entity.ApiSubscriptionStatus;
 import com.apiforge.exception.ConflictException;
 import com.apiforge.exception.ResourceNotFoundException;
+import com.apiforge.repository.ApiKeyRateLimitPolicyPublicationEventRepository;
 import com.apiforge.repository.ApiPlanRepository;
+import com.apiforge.repository.ApiSubscriptionRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,12 +25,18 @@ public class ApiPlanService {
     private static final String PLAN_ENTITY = "API_PLAN";
 
     private final ApiPlanRepository planRepository;
+    private final ApiSubscriptionRepository subscriptionRepository;
+    private final ApiKeyRateLimitPolicyPublicationEventRepository publicationEventRepository;
     private final AuditLogService auditLogService;
 
     public ApiPlanService(
             ApiPlanRepository planRepository,
+            ApiSubscriptionRepository subscriptionRepository,
+            ApiKeyRateLimitPolicyPublicationEventRepository publicationEventRepository,
             AuditLogService auditLogService) {
         this.planRepository = planRepository;
+        this.subscriptionRepository = subscriptionRepository;
+        this.publicationEventRepository = publicationEventRepository;
         this.auditLogService = auditLogService;
     }
 
@@ -59,11 +70,29 @@ public class ApiPlanService {
 
     public ApiPlanResponse update(Long planId, ApiPlanUpdateRequest request) {
         ApiPlan plan = findPlanForUpdate(planId);
+        boolean quotaChanged = plan.getDailyRequestLimit() != request.dailyRequestLimit();
+        List<ApiSubscription> affectedSubscriptions = quotaChanged
+                ? subscriptionRepository.findApprovedByPlanIdForUpdate(
+                        ApiSubscriptionStatus.APPROVED, planId)
+                : List.of();
         plan.updateDetails(
                 request.name().trim(),
                 normalizeDescription(request.description()),
                 request.dailyRequestLimit());
         ApiPlan updated = planRepository.saveAndFlush(plan);
+        if (quotaChanged) {
+            publicationEventRepository.saveAll(affectedSubscriptions.stream()
+                    .map(subscription -> {
+                        long policyVersion = subscription.advanceQuotaPolicyVersion();
+                        return new ApiKeyRateLimitPolicyPublicationEvent(
+                                subscription.getSubscriptionId(),
+                                subscription.getDeveloper().getUserId(),
+                                subscription.getApi().getApiId(),
+                                policyVersion,
+                                updated.getDailyRequestLimit());
+                    })
+                    .toList());
+        }
         auditLogService.record("UPDATE_PLAN", PLAN_ENTITY, updated.getId());
         return toResponse(updated);
     }

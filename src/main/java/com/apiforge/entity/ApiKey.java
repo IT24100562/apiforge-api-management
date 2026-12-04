@@ -10,6 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 
@@ -41,6 +42,9 @@ public class ApiKey {
             nullable = false,
             foreignKey = @ForeignKey(name = "fk_api_keys_owner"))
     private ApiUser owner;
+
+    @OneToOne(mappedBy = "apiKey", fetch = FetchType.LAZY)
+    private ApiKeyRateLimitPolicy rateLimitPolicy;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -89,6 +93,10 @@ public class ApiKey {
 
     public ApiUser getOwner() {
         return owner;
+    }
+
+    public ApiKeyRateLimitPolicy getRateLimitPolicy() {
+        return rateLimitPolicy;
     }
 
     public void setOwner(ApiUser owner) {

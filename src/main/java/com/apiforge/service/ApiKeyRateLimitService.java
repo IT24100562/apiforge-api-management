@@ -4,14 +4,12 @@ import com.apiforge.dto.ApiKeyRateLimitResponse;
 import com.apiforge.dto.ApiKeyRateLimitUpdateRequest;
 import com.apiforge.entity.ApiKey;
 import com.apiforge.entity.ApiKeyRateLimitPolicy;
-import com.apiforge.entity.ApiPlan;
-import com.apiforge.entity.ApiSubscription;
-import com.apiforge.entity.ApiSubscriptionStatus;
+import com.apiforge.entity.ApiKeyRateLimitPolicyPublicationEvent;
 import com.apiforge.entity.ApiUser;
 import com.apiforge.exception.ResourceNotFoundException;
 import com.apiforge.repository.ApiKeyRateLimitPolicyRepository;
+import com.apiforge.repository.ApiKeyRateLimitPolicyPublicationEventRepository;
 import com.apiforge.repository.ApiKeyRepository;
-import com.apiforge.repository.ApiSubscriptionRepository;
 import com.apiforge.repository.ApiUserRepository;
 import com.apiforge.security.ApiUserPrincipal;
 import jakarta.persistence.LockTimeoutException;
@@ -22,65 +20,88 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Optional;
 
 @Service
 public class ApiKeyRateLimitService {
 
     private final ApiKeyRateLimitPolicyRepository policyRepository;
+    private final ApiKeyRateLimitPolicyPublicationEventRepository publicationEventRepository;
     private final ApiKeyRepository apiKeyRepository;
-    private final ApiSubscriptionRepository subscriptionRepository;
+    private final ApiKeySubscriptionQuotaReader subscriptionQuotaReader;
     private final ApiUserRepository userRepository;
     private final AuditLogService auditLogService;
     private final ApiKeyRateLimitCounterStore counterStore;
 
     public ApiKeyRateLimitService(
             ApiKeyRateLimitPolicyRepository policyRepository,
+            ApiKeyRateLimitPolicyPublicationEventRepository publicationEventRepository,
             ApiKeyRepository apiKeyRepository,
-            ApiSubscriptionRepository subscriptionRepository,
+            ApiKeySubscriptionQuotaReader subscriptionQuotaReader,
             ApiUserRepository userRepository,
             AuditLogService auditLogService,
             ApiKeyRateLimitCounterStore counterStore) {
         this.policyRepository = policyRepository;
+        this.publicationEventRepository = publicationEventRepository;
         this.apiKeyRepository = apiKeyRepository;
-        this.subscriptionRepository = subscriptionRepository;
+        this.subscriptionQuotaReader = subscriptionQuotaReader;
         this.userRepository = userRepository;
         this.auditLogService = auditLogService;
         this.counterStore = counterStore;
     }
 
-    @Transactional
-    public RateLimitDecision consume(Long apiKeyId) {
-        return consumePerKey(apiKeyId);
+    public RateLimitDecision consume(
+            Long apiKeyId, Long developerId, Long expectedPolicyVersion) {
+        requireAdmissionIdentity(apiKeyId, developerId, expectedPolicyVersion);
+        ApiKeyRateLimitCounterStore.PolicyCounterSnapshot snapshot =
+                counterStore.consumeWithActivePolicy(
+                        apiKeyId, developerId, expectedPolicyVersion);
+        if (!snapshot.enabled()) {
+            return new RateLimitDecision(false, true, null, null, false, false);
+        }
+        ApiKeyRateLimitCounterStore.CounterSnapshot counter = snapshot.counter();
+        return new RateLimitDecision(
+                true,
+                counter.allowed(),
+                toResponse(
+                        apiKeyId,
+                        snapshot.requestLimit(),
+                        snapshot.windowSeconds(),
+                        counter),
+                null,
+                !counter.allowed(),
+                false);
     }
 
-    @Transactional
-    public RateLimitDecision consumeForApi(Long apiKeyId, Long developerId, Long apiId) {
-        ApiKeyRateLimitPolicy policy = findPolicyForUpdate(apiKeyId);
-        ApiSubscription subscription = subscriptionRepository
-                .findWithPlanByDeveloper_UserIdAndApi_ApiIdAndStatus(
-                        developerId, apiId, ApiSubscriptionStatus.APPROVED)
-                .orElse(null);
-        if (subscription == null) {
-            return consumePerKey(policy, apiKeyId);
+    public RateLimitDecision consumeForApi(
+            Long apiKeyId,
+            Long developerId,
+            Long apiId,
+            Long expectedPolicyVersion) {
+        requireAdmissionIdentity(apiKeyId, developerId, expectedPolicyVersion);
+        Optional<ApiKeySubscriptionQuotaReader.SubscriptionQuotaPolicy> subscription =
+                subscriptionQuotaReader.findApprovedQuota(developerId, apiId);
+        if (subscription.isEmpty()) {
+            return consume(apiKeyId, developerId, expectedPolicyVersion);
         }
 
-        ApiPlan plan = subscription.getPlan();
-        if (plan == null || plan.getDailyRequestLimit() <= 0) {
-            throw new ApiKeyRateLimitStorageException(
-                    "An approved API subscription has no valid assigned plan");
-        }
-
+        ApiKeySubscriptionQuotaReader.SubscriptionQuotaPolicy quotaPolicy =
+                subscription.get();
         ApiKeyRateLimitCounterStore.CombinedCounterSnapshot counter =
                 counterStore.consumeWithSubscriptionQuota(
                 apiKeyId,
-                policy.getPolicyVersion(),
-                policy.getRequestLimit(),
-                policy.getWindowSeconds(),
-                policy.isEnabled(),
-                subscription.getSubscriptionId(),
-                plan.getDailyRequestLimit());
-        ApiKeyRateLimitResponse perKeyQuota = policy.isEnabled()
-                ? toResponse(policy, new ApiKeyRateLimitCounterStore.CounterSnapshot(
+                developerId,
+                expectedPolicyVersion,
+                apiId,
+                quotaPolicy.subscriptionId(),
+                quotaPolicy.policyVersion(),
+                quotaPolicy.dailyRequestLimit());
+        ApiKeyRateLimitResponse perKeyQuota = counter.policyEnabled()
+                ? toResponse(
+                        apiKeyId,
+                        counter.requestLimit(),
+                        counter.windowSeconds(),
+                        new ApiKeyRateLimitCounterStore.CounterSnapshot(
                         counter.perKeyAllowed(),
                         counter.requestsUsed(),
                         counter.windowStart(),
@@ -88,45 +109,21 @@ public class ApiKeyRateLimitService {
                         counter.resetAfterSeconds()))
                 : null;
         long dailyRemaining = Math.max(
-                0, plan.getDailyRequestLimit() - counter.dailyRequestsUsed());
+                0, quotaPolicy.dailyRequestLimit() - counter.dailyRequestsUsed());
         SubscriptionQuota subscriptionQuota = new SubscriptionQuota(
-                plan.getDailyRequestLimit(),
+                quotaPolicy.dailyRequestLimit(),
                 counter.dailyRequestsUsed(),
                 dailyRemaining,
                 counter.dailyWindowStart(),
                 counter.dailyWindowEnd(),
                 counter.dailyResetAfterSeconds());
         return new RateLimitDecision(
-                policy.isEnabled(),
+                counter.policyEnabled(),
                 counter.allowed(),
                 perKeyQuota,
                 subscriptionQuota,
-                policy.isEnabled() && !counter.perKeyAllowed(),
+                counter.policyEnabled() && !counter.perKeyAllowed(),
                 !counter.dailyAllowed());
-    }
-
-    private RateLimitDecision consumePerKey(Long apiKeyId) {
-        ApiKeyRateLimitPolicy policy = findPolicyForUpdate(apiKeyId);
-        return consumePerKey(policy, apiKeyId);
-    }
-
-    private RateLimitDecision consumePerKey(ApiKeyRateLimitPolicy policy, Long apiKeyId) {
-        if (!policy.isEnabled()) {
-            return new RateLimitDecision(false, true, null, null, false, false);
-        }
-
-        ApiKeyRateLimitCounterStore.CounterSnapshot counter = counterStore.consume(
-                apiKeyId,
-                policy.getPolicyVersion(),
-                policy.getRequestLimit(),
-                policy.getWindowSeconds());
-        return new RateLimitDecision(
-                true,
-                counter.allowed(),
-                toResponse(policy, counter),
-                null,
-                !counter.allowed(),
-                false);
     }
 
     @Transactional(readOnly = true)
@@ -154,6 +151,13 @@ public class ApiKeyRateLimitService {
                 request.requestLimit(),
                 request.windowSeconds(),
                 Instant.now());
+        publicationEventRepository.save(new ApiKeyRateLimitPolicyPublicationEvent(
+                key.getApiKeyId(),
+                key.getOwner().getUserId(),
+                policy.getPolicyVersion(),
+                policy.isEnabled(),
+                policy.getRequestLimit(),
+                policy.getWindowSeconds()));
         auditLogService.record("UPDATE_RATE_LIMIT", "API_KEY_RATE_LIMIT", apiKeyId);
         return currentResponse(policy);
     }
@@ -172,6 +176,19 @@ public class ApiKeyRateLimitService {
         } catch (CannotAcquireLockException | LockTimeoutException exception) {
             throw new ApiKeyRateLimitStorageException(
                     "A rate-limit policy lock timed out", exception);
+        }
+    }
+
+    private void requireAdmissionIdentity(
+            Long apiKeyId, Long developerId, Long expectedPolicyVersion) {
+        if (apiKeyId == null
+                || apiKeyId < 1
+                || developerId == null
+                || developerId < 1
+                || expectedPolicyVersion == null
+                || expectedPolicyVersion < 0) {
+            throw new ApiKeyRateLimitStorageException(
+                    "An API key rate-limit policy version is unavailable");
         }
     }
 
@@ -244,6 +261,25 @@ public class ApiKeyRateLimitService {
                 counter.windowEnd(),
                 counter.resetAfterSeconds(),
                 policy.getUpdatedAt());
+    }
+
+    private ApiKeyRateLimitResponse toResponse(
+            Long apiKeyId,
+            int requestLimit,
+            int windowSeconds,
+            ApiKeyRateLimitCounterStore.CounterSnapshot counter) {
+        long remaining = Math.max(0, requestLimit - counter.requestsUsed());
+        return new ApiKeyRateLimitResponse(
+                apiKeyId,
+                true,
+                requestLimit,
+                windowSeconds,
+                counter.requestsUsed(),
+                remaining,
+                counter.windowStart(),
+                counter.windowEnd(),
+                counter.resetAfterSeconds(),
+                null);
     }
 
     public record RateLimitDecision(

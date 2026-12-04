@@ -6,6 +6,7 @@ import com.apiforge.dto.ApiKeyResponse;
 import com.apiforge.dto.ApiKeyUsageResponse;
 import com.apiforge.dto.ApiKeyUsageSummaryResponse;
 import com.apiforge.dto.ApiKeyRateLimitResponse;
+import com.apiforge.service.ApiKeyCreationService;
 import com.apiforge.service.ApiKeyService;
 import com.apiforge.service.ApiKeyRateLimitService;
 import jakarta.validation.Valid;
@@ -33,11 +34,15 @@ import java.util.List;
 public class ApiKeyController {
 
     private final ApiKeyService apiKeyService;
+    private final ApiKeyCreationService apiKeyCreationService;
     private final ApiKeyRateLimitService rateLimitService;
 
     public ApiKeyController(
-            ApiKeyService apiKeyService, ApiKeyRateLimitService rateLimitService) {
+            ApiKeyService apiKeyService,
+            ApiKeyCreationService apiKeyCreationService,
+            ApiKeyRateLimitService rateLimitService) {
         this.apiKeyService = apiKeyService;
+        this.apiKeyCreationService = apiKeyCreationService;
         this.rateLimitService = rateLimitService;
     }
 
@@ -46,7 +51,7 @@ public class ApiKeyController {
             @Valid @RequestBody ApiKeyCreateRequest request) {
         return ResponseEntity.status(201)
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(apiKeyService.createForCurrentUser(request));
+                .body(apiKeyCreationService.createForCurrentUser(request));
     }
 
     @GetMapping

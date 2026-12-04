@@ -1,5 +1,6 @@
 package com.apiforge.security;
 
+import com.apiforge.config.ApiApplicationReadiness;
 import com.apiforge.dto.ApiErrorResponse;
 import com.apiforge.logging.CorrelationIdFilter;
 import com.apiforge.service.ApiKeyService;
@@ -83,8 +84,10 @@ public class SecurityConfiguration {
 
     @Bean
     public ApiKeyRateLimitFilter apiKeyRateLimitFilter(
-            ApiKeyRateLimitService rateLimitService, ObjectMapper objectMapper) {
-        return new ApiKeyRateLimitFilter(rateLimitService, objectMapper);
+            ApiKeyRateLimitService rateLimitService,
+            ObjectMapper objectMapper,
+            ApiApplicationReadiness readiness) {
+        return new ApiKeyRateLimitFilter(rateLimitService, objectMapper, readiness);
     }
 
     @Bean

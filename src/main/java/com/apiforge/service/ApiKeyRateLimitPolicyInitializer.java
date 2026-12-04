@@ -1,24 +1,30 @@
 package com.apiforge.service;
 
-import com.apiforge.entity.ApiKeyRateLimitPolicy;
-import com.apiforge.repository.ApiKeyRateLimitPolicyRepository;
+import com.apiforge.config.ApiApplicationReadiness;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 @Component
+@Order(Ordered.LOWEST_PRECEDENCE)
 public class ApiKeyRateLimitPolicyInitializer implements ApplicationRunner {
 
-    private final ApiKeyRateLimitPolicyRepository policyRepository;
+    private final ApiKeyRateLimitPolicyStartupReconciliationService reconciliationService;
+    private final ApiApplicationReadiness readiness;
 
-    public ApiKeyRateLimitPolicyInitializer(ApiKeyRateLimitPolicyRepository policyRepository) {
-        this.policyRepository = policyRepository;
+    public ApiKeyRateLimitPolicyInitializer(
+            ApiKeyRateLimitPolicyStartupReconciliationService reconciliationService,
+            ApiApplicationReadiness readiness) {
+        this.reconciliationService = reconciliationService;
+        this.readiness = readiness;
     }
 
     @Override
     public void run(ApplicationArguments arguments) {
-        policyRepository.insertMissingPolicies(
-                ApiKeyRateLimitPolicy.DEFAULT_REQUEST_LIMIT,
-                ApiKeyRateLimitPolicy.DEFAULT_WINDOW_SECONDS);
+        readiness.beginPolicySnapshotReconciliation();
+        reconciliationService.prepare();
+        readiness.markPolicySnapshotReconciliationPrepared();
     }
 }
