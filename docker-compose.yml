@@ -1,0 +1,104 @@
+# APIForge Docker Compose stack.
+#
+# Services:
+#   frontend  - React/Vite SPA served by Nginx, /api reverse-proxied to backend
+#   backend   - Spring Boot 4.2.0 / Java 21 application
+#   mysql     - MySQL 8 (internal only; not published on the host network)
+#   redis     - Redis 7 (internal only; not published on the host network)
+#
+# Configuration:
+#   Copy .env.example to .env and replace the placeholder values with real
+#   secrets. `.env` is gitignored and is not committed.
+#
+# Commands:
+#   docker compose up -d --build   start the stack
+#   docker compose logs -f         follow logs
+#   docker compose down            stop the stack (MySQL data volume is kept)
+#   docker compose down -v         stop the stack and delete MySQL data
+
+services:
+  mysql:
+    image: mysql:8
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-apiforge_db}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - apiforge_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - apiforge
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    networks:
+      - apiforge
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      APIFORGE_DB_URL: jdbc:mysql://mysql:3306/apiforge_db
+      APIFORGE_REDIS_HOST: redis
+      APIFORGE_REDIS_PORT: 6379
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/actuator/health/liveness"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+    networks:
+      - apiforge
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:80:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - apiforge
+
+networks:
+  apiforge:
+    driver: bridge
+
+volumes:
+  apiforge_mysql_data:

@@ -1,0 +1,27 @@
+# APIForge backend Docker build context exclusions
+
+.git
+.gitignore
+.dockerignore
+.env
+.env.*
+.env.example
+README.md
+HELP.md
+docs/
+target/
+frontend/
+.idea/
+.vscode/
+*.log
+*.iml
+*.ipr
+*.iws
+
+# Build output (kept out of the image even if present locally)
+target/
+dist/
+build/
+
+# Maven wrapper jar (the checked-in wrapper script is used instead)
+.mvn/wrapper/maven-wrapper.jar

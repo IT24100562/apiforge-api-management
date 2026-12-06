@@ -685,3 +685,129 @@ with your mentor:
 - Existing `ddl-auto=update` is convenient for development but is not a
   production migration strategy.
 - No automated tests or runtime verification have been performed.
+
+## Docker Deployment
+
+### Prerequisites
+
+- Docker Engine and Docker Compose (Compose file format used by the installed
+  Compose plugin).
+- No paid services are required; all images are public (Eclipse Temurin,
+  Node, Nginx, MySQL, Redis).
+- At least ~2 GB of memory available to Docker for the backend, MySQL, and
+  Redis containers.
+
+The existing local-development instructions remain unchanged: the backend
+defaults to MySQL on `localhost:3306` and Redis on `localhost:6379`, and the
+frontend `.env` keeps `VITE_API_BASE_URL=http://localhost:8080` for local
+development with the Vite dev server.
+
+### Configuration
+
+1. Copy the environment template:
+
+   ```powershell
+   copy .env.example .env
+   ```
+
+2. Replace every placeholder value in `.env` with real secrets:
+   - `MYSQL_ROOT_PASSWORD`, `MYSQL_USER`, `MYSQL_PASSWORD` for MySQL.
+   - `APIFORGE_DB_USERNAME` / `APIFORGE_DB_PASSWORD` must match `MYSQL_USER`
+     / `MYSQL_PASSWORD`.
+   - `APIFORGE_JWT_SECRET`: a JWT signing secret of at least 32 characters
+     (generate locally with `openssl rand -base64 32`).
+   - Optionally provide `APIFORGE_BOOTSTRAP_ADMIN_*` to create the initial
+     administrator when no enabled ADMIN exists.
+
+`.env` contains secrets and is gitignored; never commit it. `.env.example`
+contains only placeholders and is safe to commit.
+
+### Startup
+
+From the project directory:
+
+```powershell
+docker compose up -d --build
+```
+
+This builds the backend and frontend images, then starts MySQL, Redis, the
+backend, and the frontend in dependency order (each service waits for its
+dependencies to report healthy).
+
+### Shutdown
+
+```powershell
+docker compose down
+```
+
+Stops and removes the containers while keeping the MySQL data volume
+(`apiforge_mysql_data`). To delete the persisted MySQL data as well:
+
+```powershell
+docker compose down -v
+```
+
+### Logs
+
+```powershell
+docker compose logs -f
+docker compose logs -f backend frontend
+```
+
+### Health verification
+
+```powershell
+docker compose ps
+```
+
+All services should show `healthy`. Endpoints available on the host
+(loopback only):
+
+- Frontend (Nginx + SPA): `http://localhost/`
+- API through the Nginx reverse proxy: `http://localhost/api/health`
+- Backend liveness: `http://localhost:8080/actuator/health/liveness`
+- Backend readiness: `http://localhost:8080/actuator/health/readiness`
+- Swagger UI: `http://localhost:8080/swagger-ui.html`
+
+Browser API requests go through Nginx on the same origin; Nginx reverse-
+proxies `/api` to the backend container using its Compose service name, so no
+public backend URL is required or hardcoded.
+
+### Persistent data
+
+- MySQL data is persisted in the named Docker volume `apiforge_mysql_data`
+  and survives `docker compose down`. Use `docker compose down -v` to delete
+  it.
+- Back up the volume before upgrades or destructive operations, for example:
+
+  ```powershell
+  docker run --rm -v apiforge_mysql_data:/source -v ${PWD}:/backup alpine tar -czf /backup/mysql-backup.tar.gz -C /source .
+  ```
+
+- Redis is ephemeral by design (rate-limit counters and similar state are
+  cache-like; the application fails closed if Redis is unavailable).
+
+### Ports and networking
+
+| Service | Published port | Network access |
+|---------|----------------|----------------|
+| frontend | 127.0.0.1:80 | Browser and Nginx reverse proxy |
+| backend | 127.0.0.1:8080 | Frontend proxy and direct health checks |
+| MySQL | not published | Internal Compose network only (`mysql:3306`) |
+| Redis | not published | Internal Compose network only (`redis:6379`) |
+
+MySQL and Redis are not exposed on the host network. All containers share an
+internal bridge network (`apiforge`); the backend connects to `mysql` and
+`redis` by service name.
+
+### Notes
+
+- The backend connects to Compose service names via
+  `APIFORGE_DB_URL=jdbc:mysql://mysql:3306/apiforge_db` and
+  `APIFORGE_REDIS_HOST=redis`, so no localhost dependency exists in the
+  stack.
+- The frontend production bundle is built with `VITE_API_BASE_URL=/api`;
+  browser requests hit Nginx on the same origin and are proxied to the
+  backend, which avoids CORS and hardcoded public backend URLs.
+- The backend runs as a non-root user (`appuser`); the container image layers
+  separate the build stage from the minimal JRE runtime stage.

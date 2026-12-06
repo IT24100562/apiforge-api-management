@@ -1,0 +1,18 @@
+# APIForge frontend Docker build context exclusions
+
+.git
+.gitignore
+.dockerignore
+.env
+.env.*
+.env.example
+Dockerfile
+README.md
+node_modules/
+dist/
+build/
+*.log
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
