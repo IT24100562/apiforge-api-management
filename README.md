@@ -684,7 +684,9 @@ with your mentor:
 - Request, API-key usage, and audit logs have no retention or export policy yet.
 - Existing `ddl-auto=update` is convenient for development but is not a
   production migration strategy.
-- No automated tests or runtime verification have been performed.
+- Automated test coverage is not implemented, but manual API, frontend, Docker
+  health, security configuration, and graceful-shutdown verification have been
+  performed.
 
 ## Docker Deployment
 
@@ -740,8 +742,15 @@ dependencies to report healthy).
 docker compose down
 ```
 
-Stops and removes the containers while keeping the MySQL data volume
-(`apiforge_mysql_data`). To delete the persisted MySQL data as well:
+Stops and removes the containers while keeping the MySQL data volume (`apiforge_mysql_data`).
+
+> **Warning:** `docker compose down -v` permanently deletes the MySQL named
+> volume and all its database data.
+> Back up the volume before destructive operations; see the backup procedure under
+> [Persistent data](#persistent-data). This command is not part of routine shutdown;
+> use it only when you intend to discard all persisted data.
+
+To delete the persisted MySQL data as well:
 
 ```powershell
 docker compose down -v
@@ -776,29 +785,55 @@ public backend URL is required or hardcoded.
 ### Persistent data
 
 - MySQL data is persisted in the named Docker volume `apiforge_mysql_data`
-  and survives `docker compose down`. Use `docker compose down -v` to delete
-  it.
+  and survives `docker compose down`. The command `docker compose down -v`
+  **permanently deletes** this volume and all its database data.
+  Always back up the volume before using `docker compose down -v`.
 - Back up the volume before upgrades or destructive operations, for example:
 
   ```powershell
-  docker run --rm -v apiforge_mysql_data:/source -v ${PWD}:/backup alpine tar -czf /backup/mysql-backup.tar.gz -C /source .
+  docker compose down
+  docker compose run --rm --no-deps -v "${PWD}:/backup" --entrypoint tar mysql -czf /backup/mysql-backup.tar.gz -C /var/lib/mysql .
   ```
+
+  Stopping the stack first ensures the file-level backup is consistent. Using
+  the Compose `mysql` service mounts the correct project-scoped volume.
 
 - Redis is ephemeral by design (rate-limit counters and similar state are
   cache-like; the application fails closed if Redis is unavailable).
 
 ### Ports and networking
 
-| Service | Published port | Network access |
-|---------|----------------|----------------|
-| frontend | 127.0.0.1:80 | Browser and Nginx reverse proxy |
-| backend | 127.0.0.1:8080 | Frontend proxy and direct health checks |
-| MySQL | not published | Internal Compose network only (`mysql:3306`) |
-| Redis | not published | Internal Compose network only (`redis:6379`) |
+| Service | Published port | Networks |
+|---------|----------------|----------|
+| frontend | 127.0.0.1:80 | frontend_net |
+| backend | 127.0.0.1:8080 | frontend_net, backend_data_net |
+| MySQL | not published | backend_data_net (internal) |
+| Redis | not published | backend_data_net (internal) |
 
-MySQL and Redis are not exposed on the host network. All containers share an
-internal bridge network (`apiforge`); the backend connects to `mysql` and
-`redis` by service name.
+- `frontend_net`: connects the frontend and backend (for serving the SPA and
+  API reverse proxy).
+- `backend_data_net` (internal): connects the backend, MySQL, and Redis;
+  **frontend cannot directly access MySQL or Redis**.
+- MySQL and Redis are **not published** to host ports.
+- Backend and frontend are bound to `127.0.0.1:8080` and `127.0.0.1:80` respectively (loopback only).
+
+### Docker security
+
+- **Backend**: runs as non-root `appuser` (UID/GID 1000), uses a read-only root
+  filesystem, drops all Linux capabilities (`cap_drop: ALL`), and has
+  `no-new-privileges:true`.
+- **Frontend**: uses a read-only root filesystem, drops all Linux capabilities
+  (`cap_drop: ALL`), and adds only `NET_BIND_SERVICE`, `SETUID`, `SETGID`,
+  `CHOWN` via `cap_add`. It also has `no-new-privileges:true`.
+- **MySQL**: uses `no-new-privileges:true` (no explicit capability dropping).
+- **Redis**: uses its default configuration (no `no-new-privileges` or
+  capability dropping specified in the Compose file).
+- **Tmpfs**: backend mounts `/tmp` as tmpfs; frontend mounts
+  `/var/cache/nginx`, `/var/run`, and `/tmp` as tmpfs.
+- **Graceful shutdown**: the backend application respects a 20-second timeout
+  per shutdown phase (`spring.lifecycle.timeout-per-shutdown-phase=20s`), and
+  Docker Compose waits up to 30 seconds (`stop_grace_period: 30s`) before
+  forcefully stopping the container.
 
 ### Notes
 
