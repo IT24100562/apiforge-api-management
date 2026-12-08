@@ -798,6 +798,21 @@ public backend URL is required or hardcoded.
   Stopping the stack first ensures the file-level backup is consistent. Using
   the Compose `mysql` service mounts the correct project-scoped volume.
 
+- Run automated logical backups with `.\scripts\backup-database.ps1`. The script runs
+  `mysqldump` against the healthy Compose MySQL service using the container's own
+  `MYSQL_ROOT_PASSWORD` and `MYSQL_DATABASE` environment variables (`.env` secrets are
+  never read or printed), verifies the dump, and saves it as
+  `database-backups/apiforge_db_yyyyMMdd_HHmmss.sql`. The latest 7 timestamped
+  backups are retained; `database-backups/apiforge_db_backup.sql` is never deleted.
+- Logical vs physical backups: the volume tarball above is a physical file-level backup
+  of the MySQL data volume and requires stopping the stack for consistency, while
+  `.\scripts\backup-database.ps1` takes a logical SQL dump with `mysqldump` while MySQL
+  is running. Logical dumps are typically portable across compatible MySQL versions and
+  suited to restoring `apiforge_db`, but they do not cover MySQL system tables or binary logs.
+- Safe restore warning: restoring overwrites all data in `apiforge_db` and cannot be
+  undone. Stop the stack, back up the current data volume first, and test against a
+  copy of the backup file rather than the original.
+
 - Redis is ephemeral by design (rate-limit counters and similar state are
   cache-like; the application fails closed if Redis is unavailable).
 
