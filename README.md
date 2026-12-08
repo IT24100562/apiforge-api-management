@@ -1,8 +1,102 @@
-# APIForge Backend
+# APIForge – API Management Platform
 
-APIForge is a Java 21 / Spring Boot 4.2.0 REST backend. It uses a layered
-controller → service → repository → MySQL architecture, request DTO validation,
-and centralized API error responses.
+APIForge is a full-stack API management platform: a Java 21 / Spring Boot 4.2.0
+REST backend with an Nginx-served React/Vite SPA frontend, backed by MySQL 8
+and Redis 7 and orchestrated with Docker Compose. It registers and catalogs
+APIs, manages subscriptions, plans, API keys, rate limits, usage analytics,
+audit logging, and role-based access control. APIForge is an API management
+catalog, not an API gateway or proxy — it does not execute or proxy calls to
+upstream or remote APIs described by catalog entries.
+
+## Table of Contents
+
+- [Project Overview](#project-overview)
+- [Key Features](#key-features)
+- [Technology Stack](#technology-stack)
+- [Architecture Summary](#architecture-summary)
+- [Workflows](#workflows)
+  - [Admin Workflow](#admin-workflow)
+  - [Developer Workflow](#developer-workflow)
+- [Start locally](#start-locally)
+- [Docker Deployment](#docker-deployment)
+- [Authentication and Authorization](#authentication-and-authorization)
+- [REST Endpoints](#rest-endpoints)
+- [API Key Usage Analytics](#api-key-usage-analytics)
+- [API Key Rate Limits and Quota](#api-key-rate-limits-and-quota)
+- [API Lifecycle Management](#api-lifecycle-management)
+- [API Subscription Management](#api-subscription-management)
+- [API Plan Management](#api-plan-management)
+- [API Version Management](#api-version-management)
+- [API Keys](#api-keys)
+- [Example Payloads](#example-payloads)
+- [OpenAPI](#openapi)
+- [Database Tables](#database-tables)
+- [Manual Verification Checklist](#manual-verification-checklist)
+- [Known Limitations](#known-limitations)
+
+## Project Overview
+
+APIForge is an API management platform, not an API gateway or proxy. It
+registers and catalogs APIs, manages developer subscriptions and API keys,
+enforces rate limits and quotas for catalog access, and provides operational
+audit logs and dashboards. It does not execute or proxy calls to upstream or
+remote APIs described by catalog entries.
+
+## Key Features
+
+- **API registry**: Create, read, update, list, and delete APIs with lifecycle
+  states (`DRAFT`, `PUBLISHED`, `DEPRECATED`, `RETIRED`).
+- **Subscriptions**: Developers request subscriptions; administrators approve,
+  reject, and assign plans.
+- **Plans**: Admins create and manage `Free Starter` and `Basic` plans with
+  daily request limits.
+- **API keys**: Developers create read-only API keys for catalog access; keys
+  are hashed in storage and shown raw only at creation.
+- **Rate limiting and quota**: Per-key fixed-window rate limits and
+  subscription daily quotas enforced through Redis with fail-closed behavior.
+- **Access control**: Role-based access control (`ADMIN`, `DEVELOPER`) with
+  JWT authentication and centralized error responses.
+- **Observability**: Request logs, audit logs, usage analytics, dashboard
+  totals, and Spring Boot Actuator health/metrics endpoints.
+- **Containerized deployment**: Multi-service Docker Compose stack with
+  non-root containers, read-only root filesystems, and no-new-privileges.
+
+## Technology Stack
+
+- **Backend**: Java 21, Spring Boot 4.2.0, Spring Data JPA, Hibernate, MySQL 8
+- **Frontend**: React, Vite, Nginx
+- **Caching / rate-limit counters**: Redis 7
+- **Orchestration**: Docker, Docker Compose
+- **API documentation**: OpenAPI 3, Swagger UI
+
+## Architecture Summary
+
+The backend uses a layered controller → service → repository → MySQL
+architecture. API requests are authenticated with JWTs (or API keys for
+read-only catalog access). Rate-limit counters and subscription quotas are
+stored in Redis; MySQL is the source of truth for plans, policies, users,
+roles, APIs, versions, subscriptions, keys, logs, and audit events. The
+frontend is an Nginx-served SPA that calls the backend through same-origin
+`/api` routes.
+
+## Workflows
+
+### Admin Workflow
+
+1. Provision users and roles (`POST /api/users`, `POST /api/roles`).
+2. Create and manage APIs (`POST /api/apis`, `PUT /api/apis/{apiId}`).
+3. Advance API lifecycle states (`PATCH /api/apis/{apiId}/lifecycle`).
+4. Create and manage plans (`POST /api/plans`, `PATCH /api/plans/{planId}/activation`).
+5. Approve or reject subscriptions (`PATCH /api/subscriptions/{subscriptionId}/review`).
+6. Assign plans to subscriptions (`PUT /api/subscriptions/{subscriptionId}/plan`).
+7. Review request logs, audit logs, API-key usage, and dashboard metrics.
+
+### Developer Workflow
+
+1. Browse the API catalog (`GET /api/apis`, `GET /api/apis/{apiId}`).
+2. Request subscriptions to APIs (`POST /api/apis/{apiId}/subscriptions`).
+3. Create API keys for read-only catalog access (`POST /api/api-keys`).
+4. Manage own subscriptions, keys, and key rate-limit policies (read-only).
 
 ## Start locally
 
@@ -411,12 +505,12 @@ rejecting and may contain at most 500 characters. A subscription cannot be
 reviewed or cancelled after it leaves `PENDING`. Successful requests,
 cancellations, approvals, and rejections are recorded in the audit log.
 
-Approving a pending subscription assigns the currently active `FREE` plan in
-the same transaction as the approval. If there is no active `FREE` plan, the
+Approving a pending subscription assigns the currently active Free Starter plan in
+the same transaction as the approval. If there is no active Free Starter plan, the
 approval returns `409` and the subscription remains pending. Existing approved
-subscriptions without a plan are backfilled to the active `FREE` plan during
+subscriptions without a plan are backfilled to the active Free Starter plan during
 startup in locked batches; each assignment is audited as `SYSTEM`. Startup
-fails if eligible subscriptions exist but no active `FREE` plan is available.
+fails if eligible subscriptions exist but no active Free Starter plan is available.
 The public health endpoint returns `503` until startup runners, including this
 backfill, have completed, so readiness checks should prevent traffic from being
 routed to an instance before it reports `200`.
@@ -449,10 +543,10 @@ requests against upstream APIs. APIForge is not an API gateway or proxy.
 
 ### API plan management
 
-All plan endpoints require an Admin JWT. The supported immutable plan codes are
-`FREE`, `BASIC`, and `PREMIUM`; each code can be created once. Plans are not
-seeded automatically, and their daily request limits must be supplied by an
-Admin. A newly created plan is active by default.
+All plan endpoints require an Admin JWT. The currently used plan codes are
+`FREE` (Free Starter) and `BASIC` (Basic); each code can be created once. Plans
+are not seeded automatically, and their daily request limits must be supplied
+by an Admin. A newly created plan is active by default.
 
 Create a plan with `POST /api/plans`:
 
@@ -834,15 +928,14 @@ public backend URL is required or hardcoded.
 
 ### Docker security
 
-- **Backend**: runs as non-root `appuser` (UID/GID 1000), uses a read-only root
+- **Backend**: runs as non-root `appuser` (UID/GID 999), uses a read-only root
   filesystem, drops all Linux capabilities (`cap_drop: ALL`), and has
   `no-new-privileges:true`.
-- **Frontend**: uses a read-only root filesystem, drops all Linux capabilities
-  (`cap_drop: ALL`), and adds only `NET_BIND_SERVICE`, `SETUID`, `SETGID`,
-  `CHOWN` via `cap_add`. It also has `no-new-privileges:true`.
+- **Frontend**: runs non-root as the `nginx` user (UID/GID 101), uses a
+  read-only root filesystem, drops all Linux capabilities (`cap_drop: ALL`),
+  and has `no-new-privileges:true`. No capabilities are added (`cap_add`).
 - **MySQL**: uses `no-new-privileges:true` (no explicit capability dropping).
-- **Redis**: uses its default configuration (no `no-new-privileges` or
-  capability dropping specified in the Compose file).
+- **Redis**: uses `no-new-privileges:true`.
 - **Tmpfs**: backend mounts `/tmp` as tmpfs; frontend mounts
   `/var/cache/nginx`, `/var/run`, and `/tmp` as tmpfs.
 - **Graceful shutdown**: the backend application respects a 20-second timeout
