@@ -14,6 +14,10 @@ upstream or remote APIs described by catalog entries.
 - [Key Features](#key-features)
 - [Technology Stack](#technology-stack)
 - [Architecture Summary](#architecture-summary)
+- [Project Documentation](#project-documentation)
+  - [Architecture](docs/architecture.md)
+  - [Demo Guide](docs/demo-guide.md)
+- [Screenshots](#screenshots)
 - [Workflows](#workflows)
   - [Admin Workflow](#admin-workflow)
   - [Developer Workflow](#developer-workflow)
@@ -78,6 +82,16 @@ stored in Redis; MySQL is the source of truth for plans, policies, users,
 roles, APIs, versions, subscriptions, keys, logs, and audit events. The
 frontend is an Nginx-served SPA that calls the backend through same-origin
 `/api` routes.
+
+## Project Documentation
+
+- [Architecture](docs/architecture.md)
+- [Demo Guide](docs/demo-guide.md)
+
+## Screenshots
+
+Browse all seven Admin and Developer Portal captures in the
+[screenshot gallery](docs/screenshots/README.md).
 
 ## Workflows
 
